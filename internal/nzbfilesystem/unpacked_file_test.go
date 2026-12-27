@@ -186,17 +186,17 @@ func TestUnpackCacheIsBounded(t *testing.T) {
 	data := f.data
 
 	dir := t.TempDir()
-	for i := range byte(4) {
+	for i := range byte(5) {
 		makeRoom(1 << 30)
 		file, err := os.CreateTemp(dir, "")
 		require.NoError(t, err)
 		unpacked.files.Add(unpackKey{i}, unpackResult{data: &unpackedData{File: file, size: 1 << 30, refs: 1}})
 	}
-	require.Equal(t, 3, unpacked.files.Len())
-	require.True(t, unpacked.files.Contains(unpackKey{3}))
+	require.Equal(t, 4, unpacked.files.Len())
+	require.True(t, unpacked.files.Contains(unpackKey{4}))
 	left, err := os.ReadDir(dir)
 	require.NoError(t, err)
-	require.Len(t, left, 3)
+	require.Len(t, left, 4)
 
 	rest, err := io.ReadAll(f)
 	require.NoError(t, err)

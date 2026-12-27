@@ -20,7 +20,7 @@ import (
 )
 
 // MaxFileSize is the largest file (packed or unpacked) that is unpacked on open.
-const MaxFileSize = 1 << 30
+const MaxFileSize = 2 << 30
 
 // maxWindow limits the decoder's memory. A file can ask for up to 4 GB; RAR uses
 // 32 MB unless told otherwise.

@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	unpackCacheBytes = 3 << 30
+	unpackCacheBytes = 4 << 30
 	unpackCacheTTL   = time.Hour
 	// A hostile header can make one decoder allocate over 300 MB.
 	maxUnpackers = 2
