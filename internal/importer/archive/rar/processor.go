@@ -731,6 +731,38 @@ func isRarArchiveFile(filename string) bool {
 	return false
 }
 
+// ExtractNestedRars runs nested RAR detection on contents that only became
+// visible after analysis, honoring the allow_nested_rar_extraction setting.
+func (rh *rarProcessor) ExtractNestedRars(ctx context.Context, contents []Content) ([]Content, error) {
+	if allow := rh.configGetter().Import.AllowNestedRarExtraction; allow != nil && !*allow {
+		return contents, nil
+	}
+	extracted, err := rh.detectAndProcessNestedRars(ctx, contents)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAnalyzedContentCoverage(ctx, rh.log, extracted); err != nil {
+		return nil, err
+	}
+	return extracted, nil
+}
+
+// encryptedVolume describes where an inner volume lives in its encrypted
+// parent: the whole decrypted parent member, or a byte range of it when the
+// volume was unwrapped from a zip (single NestedSource).
+func encryptedVolume(c *Content) NestedSource {
+	if len(c.NestedSources) == 1 {
+		return c.NestedSources[0]
+	}
+	return NestedSource{
+		Segments:        c.Segments,
+		AesKey:          c.AesKey,
+		AesIV:           c.AesIV,
+		InnerLength:     c.Size,
+		InnerVolumeSize: c.Size,
+	}
+}
+
 // detectAndProcessNestedRars checks if any outer RAR Contents are themselves RAR archives.
 // If so, it analyzes the inner RARs and replaces them with their extracted contents.
 // Non-RAR contents are passed through unchanged.
@@ -796,7 +828,7 @@ func (rh *rarProcessor) processNestedRarContent(ctx context.Context, innerRarCon
 	}
 
 	// Determine if outer RAR is encrypted (check first volume)
-	outerEncrypted := len(innerRarContents[0].AesKey) > 0
+	outerEncrypted := len(encryptedVolume(&innerRarContents[0]).AesKey) > 0
 
 	// Build DecryptingFileEntry for each inner RAR volume
 	entries := make([]filesystem.DecryptingFileEntry, 0, len(innerRarContents))
@@ -808,12 +840,15 @@ func (rh *rarProcessor) processNestedRarContent(ctx context.Context, innerRarCon
 			decryptedSize = c.Size
 		}
 
+		vol := encryptedVolume(&c)
 		entries = append(entries, filesystem.DecryptingFileEntry{
 			Filename:          c.Filename,
-			Segments:          c.Segments,
+			Segments:          vol.Segments,
 			DecryptedSize:     decryptedSize,
-			AesKey:            c.AesKey,
-			AesIV:             c.AesIV,
+			AesKey:            vol.AesKey,
+			AesIV:             vol.AesIV,
+			ParentOffset:      vol.InnerOffset,
+			ParentSize:        vol.InnerVolumeSize,
 			FirstSegmentBytes: c.FirstSegmentBytes,
 		})
 	}
@@ -963,14 +998,9 @@ func (rh *rarProcessor) mapNestedFileEncrypted(ctx context.Context, af rardecode
 		// For encrypted outer, the outer segments cover the entire inner volume.
 		// We need the full outer segments + the AES credentials to decrypt,
 		// then read at the inner offset.
-		ns := NestedSource{
-			Segments:        outerContent.Segments,
-			AesKey:          outerContent.AesKey,
-			AesIV:           outerContent.AesIV,
-			InnerOffset:     part.DataOffset,
-			InnerLength:     part.PackedSize,
-			InnerVolumeSize: outerContent.Size, // Decrypted size of the inner volume
-		}
+		ns := encryptedVolume(outerContent)
+		ns.InnerOffset += part.DataOffset
+		ns.InnerLength = part.PackedSize
 
 		rc.NestedSources = append(rc.NestedSources, ns)
 	}

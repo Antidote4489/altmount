@@ -24,6 +24,10 @@ func (m *mockSevenZipProcessor) AnalyzeSevenZipContentFromNzb(_ context.Context,
 	return m.contents, nil
 }
 
+func (*mockSevenZipProcessor) ExtractNestedRars(_ context.Context, contents []Content) ([]Content, error) {
+	return contents, nil
+}
+
 func (m *mockSevenZipProcessor) CreateFileMetadataFromSevenZipContent(content Content, _ string, _ int64, _ string) *metapb.FileMetadata {
 	return &metapb.FileMetadata{
 		FileSize:    content.Size,

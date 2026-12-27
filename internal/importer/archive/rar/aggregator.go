@@ -203,6 +203,10 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 		return ErrNoFilesProcessed
 	}
 
+	// Stored zips inside the archive become their entries; runs first so an
+	// ISO inside a zip still reaches ISO expansion below.
+	rarContents = archive.ExpandZipContents(ctx, rarContents, poolManager, maxPrefetch, readTimeout, rarProcessor.ExtractNestedRars)
+
 	// Expand ISO files found inside the RAR archive into their inner media
 	// files. ISO analysis (filesystem walk + Blu-ray playlist resolution over
 	// NNTP) can take tens of seconds, so it gets its own progress label.
@@ -210,10 +214,6 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 	// it (RAR header analysis above is already done); WithStage relabels the
 	// copy. For archives with no ISO, ExpandISOContents emits no updates, so
 	// the common case is unaffected.
-	// Stored zips inside the archive become their entries; runs first so an
-	// ISO inside a zip still reaches ISO expansion below.
-	rarContents = archive.ExpandZipContents(ctx, rarContents, poolManager, maxPrefetch, readTimeout)
-
 	var isoProgressTracker *progress.Tracker
 	if archiveProgressTracker != nil {
 		isoProgressTracker = archiveProgressTracker.Slice(0, 1).WithStage("Analyzing ISO")

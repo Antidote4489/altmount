@@ -145,6 +145,10 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 
 	slog.InfoContext(ctx, "Successfully analyzed 7zip archive content", "files_in_archive", len(sevenZipContents))
 
+	// Stored zips inside the archive become their entries; runs first so an
+	// ISO inside a zip still reaches ISO expansion below.
+	sevenZipContents = archive.ExpandZipContents(ctx, sevenZipContents, poolManager, maxPrefetch, readTimeout, sevenZipProcessor.ExtractNestedRars)
+
 	// Expand ISO files found inside the 7zip archive into their inner media
 	// files. ISO analysis (filesystem walk + Blu-ray playlist resolution over
 	// NNTP) can take tens of seconds, so it gets its own progress label.
@@ -152,10 +156,6 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 	// it (7z header analysis above is already done); WithStage relabels the
 	// copy. For archives with no ISO, ExpandISOContents emits no updates, so
 	// the common case is unaffected.
-	// Stored zips inside the archive become their entries; runs first so an
-	// ISO inside a zip still reaches ISO expansion below.
-	sevenZipContents = archive.ExpandZipContents(ctx, sevenZipContents, poolManager, maxPrefetch, readTimeout)
-
 	var isoProgressTracker *progress.Tracker
 	if archiveProgressTracker != nil {
 		isoProgressTracker = archiveProgressTracker.Slice(0, 1).WithStage("Analyzing ISO")

@@ -787,6 +787,12 @@ func patchMissingSegment(segments []*metapb.SegmentData, expectedSize, coveredSi
 	return patchedSegments, newCovered, nil
 }
 
+// ExtractNestedRars delegates to the RAR processor: once unzipped, the volumes
+// no longer depend on the parent archive's format.
+func (sz *sevenZipProcessor) ExtractNestedRars(ctx context.Context, contents []Content) ([]Content, error) {
+	return rar.NewProcessor(sz.poolManager, sz.configGetter).ExtractNestedRars(ctx, contents)
+}
+
 // detectAndProcessNestedRars checks if any outer 7zip Contents are themselves RAR archives.
 // If so, it analyzes the inner RARs and replaces them with their extracted contents.
 // Non-RAR contents are passed through unchanged.

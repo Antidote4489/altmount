@@ -49,6 +49,10 @@ func (m *mockRarProcessor) AnalyzeRarContentFromNzb(_ context.Context, _ []parse
 	return m.contents, nil
 }
 
+func (*mockRarProcessor) ExtractNestedRars(_ context.Context, contents []Content) ([]Content, error) {
+	return contents, nil
+}
+
 func (m *mockRarProcessor) CreateFileMetadataFromRarContent(content Content, _ string, _ int64, _ string) *metapb.FileMetadata {
 	return &metapb.FileMetadata{
 		FileSize:    content.Size,
@@ -79,6 +83,10 @@ func (m *scriptedRarProcessor) AnalyzeRarContentFromNzb(_ context.Context, g []p
 	b := m.behavior[key]
 	m.mu.Unlock()
 	return b.contents, b.err
+}
+
+func (*scriptedRarProcessor) ExtractNestedRars(_ context.Context, contents []Content) ([]Content, error) {
+	return contents, nil
 }
 
 func (m *scriptedRarProcessor) CreateFileMetadataFromRarContent(content Content, _ string, _ int64, _ string) *metapb.FileMetadata {

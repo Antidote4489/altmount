@@ -86,8 +86,13 @@ func zipStoredEntries(ctx context.Context, ra io.ReaderAt, size, base int64, dir
 // the files they contain. Plain parents get pre-sliced segments; AES parents
 // get a NestedSource into the decrypted stream, like ISO expansion. A zip that
 // cannot be read or holds nothing streamable is kept as-is.
-func ExpandZipContents(ctx context.Context, contents []Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration) []Content {
+//
+// extractNestedRars resolves RAR sets among the unzipped entries of all zips
+// together, since old scene releases ship one RAR volume per zip. If it fails
+// the volumes are kept as plain files.
+func ExpandZipContents(ctx context.Context, contents []Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration, extractNestedRars func(context.Context, []Content) ([]Content, error)) []Content {
 	out := make([]Content, 0, len(contents))
+	var unzipped []Content
 	for _, c := range contents {
 		if c.IsDirectory || !IsZipName(c.Filename) || len(c.NestedSources) > 0 {
 			out = append(out, c)
@@ -102,9 +107,17 @@ func ExpandZipContents(ctx context.Context, contents []Content, poolManager pool
 		if skipped > 0 {
 			slog.WarnContext(ctx, "Skipped compressed or encrypted zip entries", "file", c.Filename, "skipped_entries", skipped)
 		}
-		out = append(out, expanded...)
+		unzipped = append(unzipped, expanded...)
 	}
-	return out
+	if len(unzipped) == 0 {
+		return out
+	}
+	extracted, err := extractNestedRars(ctx, unzipped)
+	if err != nil {
+		slog.WarnContext(ctx, "Failed to extract RAR set found inside zip files", "error", err)
+		return append(out, unzipped...)
+	}
+	return append(out, extracted...)
 }
 
 func expandZipContent(ctx context.Context, c Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration) ([]Content, int, error) {

@@ -34,6 +34,8 @@ type DecryptingFileEntry struct {
 	DecryptedSize     int64  // Size of the decrypted data
 	AesKey            []byte // Empty = no encryption
 	AesIV             []byte
+	ParentOffset      int64  // Encrypted entries: start of the file within the decrypted stream
+	ParentSize        int64  // Encrypted entries: size of the whole decrypted stream (0 = DecryptedSize)
 	FirstSegmentBytes []byte // Warm yEnc-decoded bytes from first segment for instant header analysis
 }
 
@@ -320,7 +322,11 @@ func (df *DecryptingFile) newNetworkReader(ctx context.Context, start, end int64
 func (df *DecryptingFile) createDecryptingReader(ctx context.Context, start int64) (io.ReadCloser, error) {
 	entry := df.entry
 	cipher := aescipher.NewAesCipher()
-	encryptedSize := cipher.EncryptedSize(entry.DecryptedSize)
+	streamSize := entry.DecryptedSize
+	if entry.ParentSize > 0 {
+		streamSize = entry.ParentSize
+	}
+	encryptedSize := cipher.EncryptedSize(streamSize)
 
 	getReader := func(ctx context.Context, rStart, rEnd int64) (io.ReadCloser, error) {
 		loader := dbSegmentLoader{segs: entry.Segments}
@@ -339,9 +345,9 @@ func (df *DecryptingFile) createDecryptingReader(ctx context.Context, start int6
 	}
 
 	var rh *utils.RangeHeader
-	if start > 0 {
-		rh = &utils.RangeHeader{Start: start, End: entry.DecryptedSize - 1}
+	if start > 0 || streamSize != entry.DecryptedSize {
+		rh = &utils.RangeHeader{Start: entry.ParentOffset + start, End: entry.ParentOffset + entry.DecryptedSize - 1}
 	}
 
-	return cipher.Open(ctx, rh, entry.DecryptedSize, entry.AesKey, entry.AesIV, getReader)
+	return cipher.Open(ctx, rh, streamSize, entry.AesKey, entry.AesIV, getReader)
 }
