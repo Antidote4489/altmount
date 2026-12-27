@@ -1186,6 +1186,10 @@ func (p *Parser) primaryVideoToWarm(files []nzbparser.NzbFile) int {
 // transient errors — connection exhaustion, timeouts, resets — must not be
 // mistaken for a missing article, or one hiccup shatters a multi-volume set.
 func (p *Parser) fetchBodyWithRetry(ctx context.Context, cp pool.NntpClient, segmentID string, articleDate time.Time) (*nntppool.ArticleBody, error) {
+	// PAR2 rebuilt this article: no provider has it, or only a corrupt copy.
+	if patch := usenet.DefaultPatch(segmentID); len(patch) > 0 {
+		return &nntppool.ArticleBody{MessageID: segmentID, Bytes: patch, YEnc: nntppool.YEncMeta{PartSize: int64(len(patch))}}, nil
+	}
 	if holes.IsPlaceholderID(segmentID) {
 		// A gap placeholder names no article; asking a provider would only
 		// buy a slow 430.
@@ -1535,6 +1539,9 @@ func (p *Parser) fetchYencHeaders(ctx context.Context, segment nzbparser.NzbSegm
 		return nntppool.YEncMeta{}, errors.NewNonRetryableError("no pool manager available", nil)
 	}
 
+	if patch := usenet.DefaultPatch(segment.ID); len(patch) > 0 {
+		return nntppool.YEncMeta{PartSize: int64(len(patch))}, nil
+	}
 	if head, ok := p.heads.get(segment.ID); ok && head.meta.PartSize > 0 {
 		return head.meta, nil
 	}

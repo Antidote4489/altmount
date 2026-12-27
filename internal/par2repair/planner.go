@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/kipsilabs/altmount/internal/importer/parser/par2"
+	"github.com/kipsilabs/altmount/internal/importer/rarname"
 )
 
 // ErrUnrepairable marks damage that PAR2 repair cannot or may not fix:
@@ -51,7 +52,8 @@ type DeadArticle struct {
 type Caps struct {
 	// RecoveryMargin overrides the baseline spare rows; nil or negative keeps eight.
 	RecoveryMargin *int
-	// MaxRepairRatio caps missing bytes over the damaged files' total bytes.
+	// MaxRepairRatio caps missing bytes over the damaged files' total bytes; the
+	// volumes of an archive set count as one file.
 	MaxRepairRatio float64
 	// MaxMemoryBytes bounds the solver's in-heap accumulator memory (k × slice
 	// size). Jobs over the bound still run, backed by a disk arena.
@@ -133,7 +135,19 @@ func BuildPlan(idx *par2.Index, files []SetFile, caps Caps) (*Plan, error) {
 	// Map dead articles to global slice indices.
 	missingSet := map[int]bool{}
 	var damagedFileBytes, missingArticleBytes int64
-	damagedFiles := map[int]bool{}
+	// The volumes of an archive set are one file to the viewer: the damage in one
+	// counts against the size of them all.
+	unitOf := func(f SetFile) string {
+		if key, _, _, ok := rarname.PostedVolume(idx.Files[f.FileID].Name); ok {
+			return key
+		}
+		return string(f.FileID[:])
+	}
+	unitBytes := map[string]int64{}
+	for _, f := range plan.Files {
+		unitBytes[unitOf(f)] += int64(f.Length)
+	}
+	damagedUnits := map[string]bool{}
 	for fi, f := range plan.Files {
 		var off int64
 		for ai, a := range f.Articles {
@@ -148,9 +162,9 @@ func BuildPlan(idx *par2.Index, files []SetFile, caps Caps) (*Plan, error) {
 					FileStart: off, Size: a.Size,
 				})
 				missingArticleBytes += a.Size
-				if !damagedFiles[fi] {
-					damagedFiles[fi] = true
-					damagedFileBytes += int64(f.Length)
+				if unit := unitOf(f); !damagedUnits[unit] {
+					damagedUnits[unit] = true
+					damagedFileBytes += unitBytes[unit]
 				}
 			}
 			off += a.Size

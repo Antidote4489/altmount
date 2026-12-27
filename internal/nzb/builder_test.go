@@ -2,8 +2,10 @@ package nzb
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
+	"github.com/kipsilabs/altmount/internal/holes"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 	"github.com/javi11/nzbparser"
 	"github.com/stretchr/testify/assert"
@@ -50,4 +52,15 @@ func TestBuildNZB_Empty(t *testing.T) {
 	parsed, err := nzbparser.Parse(bytes.NewReader(xml))
 	require.NoError(t, err)
 	assert.Empty(t, parsed.Files)
+}
+
+// A volume that the import added for PAR2 to rebuild was never posted.
+func TestBuildNZBLeavesOutMissingVolumes(t *testing.T) {
+	out := string(BuildNZB(&metapb.NzbStore{Files: []*metapb.NzbFileEntry{
+		{Subject: "posted", Segments: []*metapb.NzbSeg{{Id: "a@b", Number: 1, Bytes: 1}}},
+		{Subject: "missing", Segments: []*metapb.NzbSeg{{Id: holes.PlaceholderID(1, "x"), Number: 1, Bytes: 1}}},
+	}}))
+	if !strings.Contains(out, `subject="posted"`) || strings.Contains(out, `subject="missing"`) {
+		t.Errorf("unexpected files in %s", out)
+	}
 }

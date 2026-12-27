@@ -129,3 +129,20 @@ func VolumeNumber(filename string) (Scheme, int, bool) {
 	}
 	return SchemeUnknown, 0, false
 }
+
+// postedPartPattern matches name.partNN.<ext>: a volume whatever extension it was
+// posted with.
+var postedPartPattern = regexp.MustCompile(`(?i)^(.+)\.part(\d+)\.[a-z0-9]+$`)
+
+// PostedVolume is SetKey and VolumeNumber for names as posted, where
+// name.part001.jpg may be a RAR volume too.
+func PostedVolume(filename string) (key string, scheme Scheme, num int, ok bool) {
+	if m := postedPartPattern.FindStringSubmatch(filepath.Base(filename)); m != nil {
+		if n := parseInt(m[2]); n >= 0 {
+			return strings.ToLower(m[1]), SchemePart, n, true
+		}
+	}
+	key, isVolume := SetKey(filename)
+	scheme, num, numbered := VolumeNumber(filename)
+	return key, scheme, num, isVolume && numbered
+}

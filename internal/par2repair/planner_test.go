@@ -412,3 +412,35 @@ func TestBuildPlanRecoveryMargin(t *testing.T) {
 }
 
 func intPointer(n int) *int { return &n }
+
+// The volumes of an archive are one file to the viewer, so a volume that is gone
+// altogether is damaged by its share of the archive and not by 100 %.
+func TestBuildPlanRatioCountsArchiveSetAsOneFile(t *testing.T) {
+	contents := map[string][]byte{}
+	for i := 1; i <= 10; i++ {
+		contents[fmt.Sprintf("a.part%02d.rar", i)] = bytes.Repeat([]byte{byte(i)}, 4096)
+	}
+	contents["b.mkv"] = bytes.Repeat([]byte{0x77}, 4096)
+	idx := mkIndex(t, 1024, 8, contents)
+	plan := func(gone string, limit float64) error {
+		var files []SetFile
+		for name := range contents {
+			var dead []int
+			if name == gone {
+				dead = []int{0, 1, 2, 3}
+			}
+			files = append(files, mkSetFile(t, idx, name, 4096, 1024, dead...))
+		}
+		_, err := BuildPlan(idx, files, Caps{MaxRepairRatio: limit, MaxMemoryBytes: 64 << 20})
+		return err
+	}
+	if err := plan("a.part03.rar", 0.11); err != nil {
+		t.Errorf("one of ten volumes is within 11 %%: %v", err)
+	}
+	if err := plan("a.part03.rar", 0.09); !errors.Is(err, ErrUnrepairable) {
+		t.Errorf("one of ten volumes exceeds 9 %%, got %v", err)
+	}
+	if err := plan("b.mkv", 0.5); !errors.Is(err, ErrUnrepairable) {
+		t.Errorf("a file of its own is damaged in full, got %v", err)
+	}
+}

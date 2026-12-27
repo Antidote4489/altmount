@@ -871,7 +871,9 @@ func (proc *Processor) preParseFastFail(ctx context.Context, n *nzbparser.Nzb, c
 			// set stay binary — their extent is unknown and a holed header
 			// breaks extraction.
 			sampledMisses := len(result.MissingSegmentIDs) - result.KnownGapCount
-			if acceptableMissingPercent > 0 && fastFailFiles[i].GroupKey != "" && sampledMisses == 0 {
+			// A volume that is missing altogether has no header left to follow.
+			wholeFile := result.KnownGapCount == len(fastFailFiles[i].Segments)
+			if acceptableMissingPercent > 0 && fastFailFiles[i].GroupKey != "" && sampledMisses == 0 && !wholeFile {
 				// A volume's gaps are a share of the whole extracted file, not
 				// of the volume: judged per set once every member is known.
 				sg := gappedSets[fastFailFiles[i].GroupKey]
@@ -1268,13 +1270,15 @@ func (proc *Processor) processNzbFile(ctx context.Context, cfg *config.Config, f
 		}
 		var resolved []byte
 		for {
-			parser.SanitizeNzbFilenames(n)
-
 			// Articles the NZB never listed become sized placeholders, so later
 			// bytes keep their offsets and the gaps are served as holes. Done
 			// before the fast-fail sweep so those known misses count without a
 			// STAT and before the store is built so they hold a store index.
-			gaps := parser.InsertSegmentGapPlaceholders(n)
+			// Whole volumes are only added if a repair can follow.
+			gaps := parser.PrepareNzb(n, repairOnImport(cfg, category, downloadID))
+			if proc.patchIndex != nil {
+				parser.TrimRebuiltVolumes(n, proc.patchIndex)
+			}
 			if gaps > 0 && proc.log != nil {
 				proc.log.InfoContext(ctx, "NZB omits articles; inserted gap placeholders",
 					"placeholders", gaps, "file_path", filePath)

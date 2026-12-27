@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/kipsilabs/altmount/internal/holes"
 	"github.com/kipsilabs/altmount/internal/importer/parser/par2"
+	"github.com/kipsilabs/altmount/internal/importer/rarname"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 )
 
@@ -490,10 +492,10 @@ const ratioPrecheckMargin = 1.05
 
 // ratioPrecheck rejects damage far above the repair-ratio cap right after the
 // liveness sweep — before the PAR2 set is parsed or any article body is
-// downloaded. The estimate needs only the NZB layout: per damaged content
-// file, dead segment bytes over the file's total segment bytes. PAR2 files
-// (identified by their articles) are excluded, mirroring BuildPlan's ratio
-// over recovery-set members. The error matches BuildPlan's exact-check
+// downloaded. The estimate needs only the NZB layout: the release's content
+// bytes, dead over total. That is never more than BuildPlan's ratio, which knows
+// the files and archive sets that are damaged. PAR2 files (identified by their
+// articles) are excluded, as they are there. The error matches BuildPlan's exact-check
 // message so callers and the UI treat both identically.
 func ratioPrecheck(files []*metapb.NzbFileEntry, par2Files []SetFile, dead map[string]bool, caps Caps) error {
 	if caps.MaxRepairRatio <= 0 || len(dead) == 0 {
@@ -505,27 +507,22 @@ func ratioPrecheck(files []*metapb.NzbFileEntry, par2Files []SetFile, dead map[s
 			par2IDs[a.MessageID] = true
 		}
 	}
-	var missingBytes, damagedFileBytes int64
+	var missingBytes, contentBytes int64
 	for _, f := range files {
 		if len(f.Segments) == 0 || par2IDs[normalizeMsgID(f.Segments[0].Id)] {
 			continue
 		}
-		var fileBytes, deadBytes int64
 		for _, seg := range f.Segments {
-			fileBytes += seg.Bytes
+			contentBytes += seg.Bytes
 			if dead[normalizeMsgID(seg.Id)] {
-				deadBytes += seg.Bytes
+				missingBytes += seg.Bytes
 			}
 		}
-		if deadBytes > 0 {
-			missingBytes += deadBytes
-			damagedFileBytes += fileBytes
-		}
 	}
-	if damagedFileBytes == 0 {
+	if contentBytes == 0 {
 		return nil
 	}
-	if ratio := float64(missingBytes) / float64(damagedFileBytes); ratio > caps.MaxRepairRatio*ratioPrecheckMargin {
+	if ratio := float64(missingBytes) / float64(contentBytes); ratio > caps.MaxRepairRatio*ratioPrecheckMargin {
 		return fmt.Errorf("%w: damage ratio %.4f exceeds max_repair_ratio %.4f",
 			ErrUnrepairable, ratio, caps.MaxRepairRatio)
 	}
@@ -607,6 +604,9 @@ func matchSetFiles(
 			entry = heads.match(fd, used)
 		}
 		if entry < 0 {
+			entry = missingVolumeEntry(store.Files, used, fd.Name)
+		}
+		if entry < 0 {
 			return nil, fmt.Errorf("%w: recovery-set member %q not found in NZB", ErrUnrepairable, fd.Name)
 		}
 		used[entry] = true
@@ -670,6 +670,26 @@ func matchSetFiles(
 		}
 	}
 	return out, nil
+}
+
+// missingVolumeEntry finds the placeholder file (see parser.PrepareNzb) for a
+// recovery-set member whose name differs from the posted ones: they agree on the
+// volume number. The rebuilt slices are checked against their PAR2 MD5, so a wrong
+// pick fails the repair and corrupts nothing.
+func missingVolumeEntry(files []*metapb.NzbFileEntry, used []bool, name string) int {
+	_, scheme, num, ok := rarname.PostedVolume(name)
+	if !ok {
+		return -1
+	}
+	for i, f := range files {
+		if used[i] || len(f.Segments) == 0 || slices.ContainsFunc(f.Segments, func(s *metapb.NzbSeg) bool { return !holes.IsPlaceholderID(s.Id) }) {
+			continue
+		}
+		if _, s, n, ok := rarname.PostedVolume(subjectFilename(f.Subject)); ok && s == scheme && n == num {
+			return i
+		}
+	}
+	return -1
 }
 
 // matchedFile pairs a recovery-set member with the NZB entry it resolved to.

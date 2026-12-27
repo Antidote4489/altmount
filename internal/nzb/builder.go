@@ -3,6 +3,7 @@ package nzb
 import (
 	"bytes"
 	"encoding/xml"
+	"slices"
 	"strconv"
 
 	"github.com/kipsilabs/altmount/internal/holes"
@@ -17,6 +18,9 @@ func BuildNZB(store *metapb.NzbStore) []byte {
 	b.WriteString(nzbHeader)
 	b.WriteString("<nzb xmlns=\"http://www.newzbin.com/DTD/2003/nzb\">\n")
 	for _, f := range store.Files {
+		if len(f.Segments) > 0 && !slices.ContainsFunc(f.Segments, func(s *metapb.NzbSeg) bool { return !holes.IsPlaceholderID(s.Id) }) {
+			continue // a missing volume added at import, see parser.PrepareNzb
+		}
 		b.WriteString("  <file poster=\"")
 		xml.EscapeText(&b, []byte(f.Poster)) //nolint:errcheck
 		b.WriteString("\" date=\"" + strconv.FormatInt(f.Date, 10) + "\" subject=\"")

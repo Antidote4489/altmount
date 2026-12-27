@@ -43,7 +43,8 @@ func ResolveFromNzb(
 	// is planned as dead articles under the ids the import reads them by.
 	// Without this a volume with a missing segment number looks one article
 	// short of its PAR2 length and the plan is rejected.
-	parser.InsertSegmentGapPlaceholders(n)
+	// The same goes for whole volumes that the NZB leaves out.
+	parser.PrepareNzb(n, true)
 
 	// Split the NZB into PAR2 files and candidate content files.
 	var par2Entries, contentEntries []nzbparser.NzbFile
