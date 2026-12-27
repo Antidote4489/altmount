@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/javi11/rardecode/v2"
+	"github.com/javi11/sevenzip"
 	"github.com/kipsilabs/altmount/internal/config"
 	"github.com/kipsilabs/altmount/internal/errors"
 	"github.com/kipsilabs/altmount/internal/importer/archive"
@@ -23,8 +25,6 @@ import (
 	"github.com/kipsilabs/altmount/internal/pool"
 	"github.com/kipsilabs/altmount/internal/progress"
 	"github.com/kipsilabs/altmount/internal/usenet"
-	"github.com/javi11/rardecode/v2"
-	"github.com/javi11/sevenzip"
 	"golang.org/x/text/encoding/unicode"
 )
 
