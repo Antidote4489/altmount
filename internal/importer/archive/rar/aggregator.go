@@ -203,9 +203,12 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 		return ErrNoFilesProcessed
 	}
 
-	// Stored zips inside the archive become their entries; runs first so an
-	// ISO inside a zip still reaches ISO expansion below.
-	rarContents = archive.ExpandZipContents(ctx, rarContents, poolManager, maxPrefetch, readTimeout, rarProcessor.ExtractNestedRars)
+	// Zips and RAR sets inside the archive become their contents; runs first so
+	// an ISO inside them still reaches ISO expansion below.
+	rarContents = archive.ExpandNestedArchives(ctx, rarContents, poolManager, maxPrefetch, readTimeout, rarProcessor.ExtractNestedRars)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	// Expand ISO files found inside the RAR archive into their inner media
 	// files. ISO analysis (filesystem walk + Blu-ray playlist resolution over

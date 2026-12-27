@@ -145,9 +145,12 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 
 	slog.InfoContext(ctx, "Successfully analyzed 7zip archive content", "files_in_archive", len(sevenZipContents))
 
-	// Stored zips inside the archive become their entries; runs first so an
-	// ISO inside a zip still reaches ISO expansion below.
-	sevenZipContents = archive.ExpandZipContents(ctx, sevenZipContents, poolManager, maxPrefetch, readTimeout, sevenZipProcessor.ExtractNestedRars)
+	// Zips and RAR sets inside the archive become their contents; runs first so
+	// an ISO inside them still reaches ISO expansion below.
+	sevenZipContents = archive.ExpandNestedArchives(ctx, sevenZipContents, poolManager, maxPrefetch, readTimeout, sevenZipProcessor.ExtractNestedRars)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	// Expand ISO files found inside the 7zip archive into their inner media
 	// files. ISO analysis (filesystem walk + Blu-ray playlist resolution over

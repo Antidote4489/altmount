@@ -12,12 +12,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kipsilabs/altmount/internal/importer/archive/iso"
+	"github.com/kipsilabs/altmount/internal/importer/filesystem"
 	"github.com/kipsilabs/altmount/internal/pool"
 )
 
-// MaxZipDepth caps zip-in-zip recursion.
-const MaxZipDepth = 4
+// MaxNestingDepth caps how many archives inside archives are unpacked.
+const MaxNestingDepth = 5
 
 // ZipEntry is a stored (uncompressed, unencrypted) zip member. Offset is the
 // absolute position of its data within the outermost zip, so callers can map
@@ -34,7 +34,7 @@ func IsZipName(name string) bool {
 }
 
 // ZipStoredEntries lists the stored members of the zip in ra. Stored members
-// that are zips themselves are listed recursively (up to MaxZipDepth); one
+// that are zips themselves are listed recursively (up to MaxNestingDepth); one
 // that fails to parse is returned as a plain entry. skipped counts members
 // that cannot be streamed (compressed or encrypted).
 func ZipStoredEntries(ctx context.Context, ra io.ReaderAt, size int64) (entries []ZipEntry, skipped int, err error) {
@@ -69,7 +69,7 @@ func zipStoredEntries(ctx context.Context, ra io.ReaderAt, size, base int64, dir
 			Offset: base + off,
 			Size:   int64(f.UncompressedSize64),
 		}
-		if depth+1 < MaxZipDepth && IsZipName(e.Name) {
+		if depth+1 < MaxNestingDepth && IsZipName(e.Name) {
 			nested, n, err := zipStoredEntries(ctx, io.NewSectionReader(ra, off, e.Size), e.Size, e.Offset, path.Dir(e.Name), depth+1)
 			skipped += n
 			if err == nil && len(nested) > 0 {
@@ -82,52 +82,57 @@ func zipStoredEntries(ctx context.Context, ra io.ReaderAt, size, base int64, dir
 	return out, skipped, nil
 }
 
-// ExpandZipContents replaces stored .zip members of an archive (RAR/7z) with
-// the files they contain. Plain parents get pre-sliced segments; AES parents
-// get a NestedSource into the decrypted stream, like ISO expansion. A zip that
-// cannot be read or holds nothing streamable is kept as-is.
-//
-// extractNestedRars resolves RAR sets among the unzipped entries of all zips
-// together, since old scene releases ship one RAR volume per zip. If it fails
-// the volumes are kept as plain files.
-func ExpandZipContents(ctx context.Context, contents []Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration, extractNestedRars func(context.Context, []Content) ([]Content, error)) []Content {
-	out := make([]Content, 0, len(contents))
-	var unzipped []Content
-	for _, c := range contents {
-		if c.IsDirectory || !IsZipName(c.Filename) || len(c.NestedSources) > 0 {
-			out = append(out, c)
-			continue
+// ExtractRarsFunc unpacks the RAR sets found in contents. It returns the files
+// they contain, and everything that was not (or could not be) unpacked.
+type ExtractRarsFunc func(ctx context.Context, contents []Content) (extracted, rest []Content)
+
+// ExpandNestedArchives unpacks stored zips and RAR sets among the members of an
+// archive (RAR/7z), then whatever those contain, up to MaxNestingDepth rounds. The
+// zips of a round are unpacked together before looking for RAR sets, since old
+// scene releases ship one RAR volume per zip. Anything unreadable is kept as-is.
+func ExpandNestedArchives(ctx context.Context, contents []Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration, extractRars ExtractRarsFunc) []Content {
+	var done []Content
+	for range MaxNestingDepth {
+		var members []Content
+		for _, c := range contents {
+			if c.IsDirectory || !IsZipName(c.Filename) {
+				members = append(members, c)
+				continue
+			}
+			expanded, skipped, err := expandZipContent(ctx, c, poolManager, maxPrefetch, readTimeout)
+			if err != nil || len(expanded) == 0 {
+				slog.WarnContext(ctx, "Keeping zip file unexpanded", "file", c.Filename, "skipped_entries", skipped, "error", err)
+				done = append(done, c)
+				continue
+			}
+			if skipped > 0 {
+				slog.WarnContext(ctx, "Skipped compressed or encrypted zip entries", "file", c.Filename, "skipped_entries", skipped)
+			}
+			members = append(members, expanded...)
 		}
-		expanded, skipped, err := expandZipContent(ctx, c, poolManager, maxPrefetch, readTimeout)
-		if err != nil || len(expanded) == 0 {
-			slog.WarnContext(ctx, "Keeping zip file unexpanded", "file", c.Filename, "skipped_entries", skipped, "error", err)
-			out = append(out, c)
-			continue
+		extracted, rest := extractRars(ctx, members)
+		done = append(done, rest...)
+		contents = extracted
+		if len(contents) == 0 {
+			break
 		}
-		if skipped > 0 {
-			slog.WarnContext(ctx, "Skipped compressed or encrypted zip entries", "file", c.Filename, "skipped_entries", skipped)
-		}
-		unzipped = append(unzipped, expanded...)
 	}
-	if len(unzipped) == 0 {
-		return out
-	}
-	extracted, err := extractNestedRars(ctx, unzipped)
-	if err != nil {
-		slog.WarnContext(ctx, "Failed to extract RAR set found inside zip files", "error", err)
-		return append(out, unzipped...)
-	}
-	return append(out, extracted...)
+	return append(done, contents...)
 }
 
 func expandZipContent(ctx context.Context, c Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration) ([]Content, int, error) {
-	rs, closer, err := iso.NewISOReadSeeker(ctx, iso.ISOSource{
-		Filename: c.Filename, Segments: c.Segments, AesKey: c.AesKey, AesIV: c.AesIV, Size: c.Size,
-	}, poolManager, maxPrefetch, readTimeout)
+	cache := filesystem.NewImportSegmentCache(0)
+	defer cache.LogStats(ctx, nil, "zip-structure")
+	fsys := filesystem.NewDecryptingFileSystem(ctx, poolManager, []filesystem.DecryptingFileEntry{DecryptingEntry(c)}, maxPrefetch, readTimeout, cache)
+	f, err := fsys.Open(c.Filename)
 	if err != nil {
 		return nil, 0, err
 	}
-	defer closer.Close()
+	defer f.Close()
+	rs, ok := f.(io.ReadSeeker)
+	if !ok {
+		return nil, 0, errors.New("zip source does not support seeking")
+	}
 	entries, skipped, err := ZipStoredEntries(ctx, &seekReaderAt{rs: rs}, c.Size)
 	if err != nil {
 		return nil, skipped, err
@@ -147,7 +152,13 @@ func ZipEntriesToContents(c Content, entries []ZipEntry) ([]Content, error) {
 			PackedSize:   e.Size,
 			NzbdavID:     c.NzbdavID,
 		}
-		if len(c.AesKey) == 0 {
+		if sources := EncryptedSources(c); len(sources) > 0 {
+			nested, err := SliceNestedSources(sources, e.Offset, e.Size)
+			if err != nil {
+				return nil, err
+			}
+			nc.NestedSources = nested
+		} else {
 			segs, covered, err := SliceSegmentsForRange(c.Segments, e.Offset, e.Size)
 			if err != nil {
 				return nil, err
@@ -156,17 +167,6 @@ func ZipEntriesToContents(c Content, entries []ZipEntry) ([]Content, error) {
 				return nil, errors.New("zip entry " + e.Name + " is not fully covered by segments")
 			}
 			nc.Segments = segs
-		} else {
-			// AES-CBC needs the IV chain from byte 0, so read through the full
-			// parent and seek via InnerOffset.
-			nc.NestedSources = []NestedSource{{
-				Segments:        c.Segments,
-				AesKey:          c.AesKey,
-				AesIV:           c.AesIV,
-				InnerOffset:     e.Offset,
-				InnerLength:     e.Size,
-				InnerVolumeSize: c.Size,
-			}}
 		}
 		out = append(out, nc)
 	}

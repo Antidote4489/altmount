@@ -22,9 +22,9 @@ type Processor interface {
 	// password parameter is used to unlock password-protected 7zip archives.
 	// progressTracker is used to report progress during analysis.
 	AnalyzeSevenZipContentFromNzb(ctx context.Context, sevenZipFiles []parser.ParsedFile, password string, progressTracker *progress.Tracker) ([]Content, error)
-	// ExtractNestedRars replaces RAR volumes in contents (e.g. unzipped from the
-	// archive after analysis) with the files they contain.
-	ExtractNestedRars(ctx context.Context, contents []Content) ([]Content, error)
+	// ExtractNestedRars unpacks RAR sets among an archive's members; see
+	// archive.ExtractRarsFunc.
+	ExtractNestedRars(ctx context.Context, contents []Content) (extracted, rest []Content)
 	// CreateFileMetadataFromSevenZipContent creates FileMetadata from Content for the metadata
 	// system. This is used to convert Content into the protobuf format used by the metadata system.
 	CreateFileMetadataFromSevenZipContent(content Content, sourceNzbPath string, releaseDate int64, nzbdavId string) *metapb.FileMetadata

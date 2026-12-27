@@ -2,6 +2,7 @@ package filesystem
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -29,13 +30,17 @@ var (
 // It holds the outer RAR segments and optional AES credentials needed
 // to read (and decrypt) the inner RAR volume at import time.
 type DecryptingFileEntry struct {
-	Filename          string
-	Segments          []*metapb.SegmentData
-	DecryptedSize     int64  // Size of the decrypted data
-	AesKey            []byte // Empty = no encryption
-	AesIV             []byte
-	ParentOffset      int64  // Encrypted entries: start of the file within the decrypted stream
-	ParentSize        int64  // Encrypted entries: size of the whole decrypted stream (0 = DecryptedSize)
+	Filename      string
+	Segments      []*metapb.SegmentData
+	DecryptedSize int64  // Size of the decrypted data
+	AesKey        []byte // Empty = no encryption
+	AesIV         []byte
+	ParentOffset  int64 // Encrypted entries: start of the file within the decrypted stream
+	ParentSize    int64 // Encrypted entries: size of the whole decrypted stream (0 = DecryptedSize)
+	// Parts, when set, makes the file the concatenation of these entries (a file
+	// spanning several encrypted volumes); only Filename and DecryptedSize of the
+	// enclosing entry are used then.
+	Parts             []DecryptingFileEntry
 	FirstSegmentBytes []byte // Warm yEnc-decoded bytes from first segment for instant header analysis
 }
 
@@ -234,11 +239,76 @@ func (df *DecryptingFile) Seek(offset int64, whence int) (int64, error) {
 func (df *DecryptingFile) createReader(ctx context.Context, start int64) (io.ReadCloser, error) {
 	entry := df.entry
 
+	if len(entry.Parts) > 0 {
+		return df.newPartsReader(start), nil
+	}
 	if len(entry.AesKey) > 0 {
 		return df.createDecryptingReader(ctx, start)
 	}
 
 	return df.createPlainReader(ctx, start, entry.DecryptedSize-1)
+}
+
+// partsReader streams consecutive parts, opening each only when reached.
+type partsReader struct {
+	parts []*DecryptingFile
+}
+
+// newPartsReader positions a reader over the entry's parts at start.
+func (df *DecryptingFile) newPartsReader(start int64) *partsReader {
+	r := &partsReader{}
+	for i := range df.entry.Parts {
+		part := &df.entry.Parts[i]
+		if start >= part.DecryptedSize {
+			start -= part.DecryptedSize
+			continue
+		}
+		r.parts = append(r.parts, &DecryptingFile{
+			name:         df.name,
+			entry:        part,
+			poolManager:  df.poolManager,
+			ctx:          df.ctx,
+			maxPrefetch:  df.maxPrefetch,
+			readTimeout:  df.readTimeout,
+			segmentStore: df.segmentStore,
+			position:     start,
+		})
+		start = 0
+	}
+	return r
+}
+
+func (r *partsReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for len(r.parts) > 0 {
+		cur := r.parts[0]
+		remaining := cur.entry.DecryptedSize - cur.position
+		if remaining > 0 {
+			n, err := cur.Read(p[:min(int64(len(p)), remaining)])
+			if n > 0 {
+				return n, nil
+			}
+			if err == io.EOF {
+				// Skipping ahead would shift every following byte.
+				return 0, io.ErrUnexpectedEOF
+			}
+			return 0, err
+		}
+		_ = cur.Close()
+		r.parts = r.parts[1:]
+	}
+	return 0, io.EOF
+}
+
+func (r *partsReader) Close() error {
+	var err error
+	for _, part := range r.parts {
+		err = errors.Join(err, part.Close())
+	}
+	r.parts = nil
+	return err
 }
 
 // createPlainReader creates a Usenet reader without decryption. Reads that begin

@@ -86,3 +86,15 @@ func TestZipEntriesToContents(t *testing.T) {
 		t.Fatal("expected error when segments do not cover the entry")
 	}
 }
+
+func TestExpandNestedArchivesStopsAtMaxDepth(t *testing.T) {
+	rounds := 0
+	endless := func(_ context.Context, contents []Content) (extracted, rest []Content) {
+		rounds++
+		return contents, nil
+	}
+	got := ExpandNestedArchives(context.Background(), []Content{{Filename: "again.rar"}}, nil, 1, 0, endless)
+	if rounds != 5 || len(got) != 1 {
+		t.Fatalf("rounds = %d, contents = %d; want 5 rounds and the archive kept", rounds, len(got))
+	}
+}

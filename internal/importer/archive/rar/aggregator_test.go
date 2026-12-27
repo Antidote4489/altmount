@@ -49,8 +49,8 @@ func (m *mockRarProcessor) AnalyzeRarContentFromNzb(_ context.Context, _ []parse
 	return m.contents, nil
 }
 
-func (*mockRarProcessor) ExtractNestedRars(_ context.Context, contents []Content) ([]Content, error) {
-	return contents, nil
+func (*mockRarProcessor) ExtractNestedRars(_ context.Context, contents []Content) (extracted, rest []Content) {
+	return nil, contents
 }
 
 func (m *mockRarProcessor) CreateFileMetadataFromRarContent(content Content, _ string, _ int64, _ string) *metapb.FileMetadata {
@@ -85,8 +85,8 @@ func (m *scriptedRarProcessor) AnalyzeRarContentFromNzb(_ context.Context, g []p
 	return b.contents, b.err
 }
 
-func (*scriptedRarProcessor) ExtractNestedRars(_ context.Context, contents []Content) ([]Content, error) {
-	return contents, nil
+func (*scriptedRarProcessor) ExtractNestedRars(_ context.Context, contents []Content) (extracted, rest []Content) {
+	return nil, contents
 }
 
 func (m *scriptedRarProcessor) CreateFileMetadataFromRarContent(content Content, _ string, _ int64, _ string) *metapb.FileMetadata {

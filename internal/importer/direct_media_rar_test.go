@@ -22,8 +22,8 @@ func (p *coverOnlyRarProcessor) AnalyzeRarContentFromNzb(_ context.Context, _ []
 	return []rar.Content{{InternalPath: "cover.jpg", Filename: "cover.jpg", Size: 100}}, nil
 }
 
-func (*coverOnlyRarProcessor) ExtractNestedRars(_ context.Context, contents []rar.Content) ([]rar.Content, error) {
-	return contents, nil
+func (*coverOnlyRarProcessor) ExtractNestedRars(_ context.Context, contents []rar.Content) (extracted, rest []rar.Content) {
+	return nil, contents
 }
 
 func (p *coverOnlyRarProcessor) CreateFileMetadataFromRarContent(rar.Content, string, int64, string) *metapb.FileMetadata {

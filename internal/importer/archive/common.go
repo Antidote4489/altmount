@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/kipsilabs/altmount/internal/importer/filesystem"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 )
 
@@ -215,4 +216,73 @@ func SliceSegmentsForRange(segments []*metapb.SegmentData, offset int64, size in
 	}
 
 	return out, covered, nil
+}
+
+// EncryptedSources lists the encrypted byte ranges that make up c, or nil when
+// c is backed by plain segments.
+func EncryptedSources(c Content) []NestedSource {
+	if len(c.NestedSources) > 0 {
+		return c.NestedSources
+	}
+	if len(c.AesKey) == 0 {
+		return nil
+	}
+	return []NestedSource{{
+		Segments:        c.Segments,
+		AesKey:          c.AesKey,
+		AesIV:           c.AesIV,
+		InnerLength:     c.Size,
+		InnerVolumeSize: c.Size,
+	}}
+}
+
+// SliceNestedSources returns the part of sources covering [offset, offset+size).
+// Segments stay whole because AES-CBC streams are read from their own start.
+func SliceNestedSources(sources []NestedSource, offset, size int64) ([]NestedSource, error) {
+	if offset < 0 || size < 0 {
+		return nil, errors.New("negative nested range")
+	}
+	var out []NestedSource
+	for _, s := range sources {
+		if size == 0 {
+			break
+		}
+		if offset >= s.InnerLength {
+			offset -= s.InnerLength
+			continue
+		}
+		n := min(s.InnerLength-offset, size)
+		s.InnerOffset += offset
+		s.InnerLength = n
+		out = append(out, s)
+		offset = 0
+		size -= n
+	}
+	if size > 0 {
+		return nil, fmt.Errorf("nested range exceeds its sources by %d bytes", size)
+	}
+	return out, nil
+}
+
+// DecryptingEntry describes how to read c at import time.
+func DecryptingEntry(c Content) filesystem.DecryptingFileEntry {
+	entry := filesystem.DecryptingFileEntry{Filename: c.Filename, DecryptedSize: c.Size}
+	sources := EncryptedSources(c)
+	if len(sources) == 0 {
+		entry.Segments = c.Segments
+		entry.FirstSegmentBytes = c.FirstSegmentBytes
+		return entry
+	}
+	for _, s := range sources {
+		entry.Parts = append(entry.Parts, filesystem.DecryptingFileEntry{
+			Filename:      c.Filename,
+			Segments:      s.Segments,
+			DecryptedSize: s.InnerLength,
+			AesKey:        s.AesKey,
+			AesIV:         s.AesIV,
+			ParentOffset:  s.InnerOffset,
+			ParentSize:    s.InnerVolumeSize,
+		})
+	}
+	return entry
 }

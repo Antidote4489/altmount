@@ -22,9 +22,9 @@ type Processor interface {
 	// password parameter is used to unlock password-protected RAR archives.
 	// progressTracker is used to report progress during analysis.
 	AnalyzeRarContentFromNzb(ctx context.Context, rarFiles []parser.ParsedFile, password string, progressTracker *progress.Tracker) ([]Content, error)
-	// ExtractNestedRars replaces RAR volumes in contents (e.g. unzipped from the
-	// archive after analysis) with the files they contain.
-	ExtractNestedRars(ctx context.Context, contents []Content) ([]Content, error)
+	// ExtractNestedRars unpacks RAR sets among an archive's members; see
+	// archive.ExtractRarsFunc.
+	ExtractNestedRars(ctx context.Context, contents []Content) (extracted, rest []Content)
 	// CreateFileMetadataFromRarContent creates FileMetadata from Content for the metadata
 	// system. This is used to convert Content into the protobuf format used by the metadata system.
 	CreateFileMetadataFromRarContent(content Content, sourceNzbPath string, releaseDate int64, nzbdavId string) *metapb.FileMetadata
