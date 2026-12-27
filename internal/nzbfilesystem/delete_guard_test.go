@@ -231,3 +231,41 @@ func TestRemove_GuardPreservesRefusedFileHealth(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT file_path FROM file_health`).Scan(&name))
 	require.Equal(t, "complete/tv/two/file.mkv", name)
 }
+
+// Imports without a category land directly below complete_dir, where they look
+// like an unconfigured category. They must still be removable.
+func TestRemoveFile_UncategorizedRelease(t *testing.T) {
+	for _, base := range []string{"/complete", "/"} {
+		t.Run(base, func(t *testing.T) {
+			mrf, ms := deleteGuardFixture(t, "complete_dir: "+base+"\ndelete_guard_max_folders: 2\ncategories:\n  - name: tv")
+			prefix := ""
+			if base != "/" {
+				prefix = "complete/"
+			}
+			remove := func(name string) {
+				t.Helper()
+				_, err := mrf.RemoveFile(context.Background(), prefix+name)
+				require.NoError(t, err)
+			}
+			writeStreamMeta(t, ms, prefix+"Release/a.zip")
+			remove("Release")
+			require.False(t, ms.DirectoryExists(prefix+"Release"))
+
+			// A mount "rm -rf" unlinks the files first, then the empty folder.
+			writeStreamMeta(t, ms, prefix+"Walked/a.zip")
+			remove("Walked/a.zip")
+			remove("Walked")
+			require.False(t, ms.DirectoryExists(prefix+"Walked"))
+
+			// Still protected: configured categories and more files than the guard allows.
+			writeStreamMeta(t, ms, prefix+"tv/loose.mkv")
+			remove("tv")
+			require.True(t, ms.FileExists(prefix+"tv/loose.mkv"))
+			for i := range 3 {
+				writeStreamMeta(t, ms, fmt.Sprintf("%sold-tv/loose%d.mkv", prefix, i))
+			}
+			remove("old-tv")
+			require.True(t, ms.FileExists(prefix+"old-tv/loose0.mkv"))
+		})
+	}
+}

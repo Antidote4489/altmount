@@ -2,6 +2,7 @@ package nzbfilesystem
 
 import (
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,20 @@ func isDeleteGuardRoot(name string, cfg *config.Config) bool {
 		name = strings.TrimPrefix(name, base+"/")
 	}
 	return name != "" && !strings.Contains(name, "/")
+}
+
+// isUncategorizedRelease reports whether a directory directly below complete_dir
+// is a release imported without a category rather than a category itself: it has
+// no subfolders, and no more files than the guard would let a walker delete.
+// ponytail: a release with subfolders still counts as a category until they are
+// removed; tell them apart via import history if that gets annoying.
+func (mrf *MetadataRemoteFile) isUncategorizedRelease(name string, cfg *config.Config, limit int) bool {
+	parent := strings.Trim(path.Dir("/"+strings.Trim(normalizePath(name), "/")), "/")
+	if parent != strings.Trim(normalizePath(cfg.SABnzbd.CompleteDir), "/") {
+		return false
+	}
+	dirs, files, err := mrf.metadataService.ListDirectoryAll(name)
+	return err == nil && len(dirs) == 0 && (limit < 0 || len(files) <= limit)
 }
 
 // In-flight deletes reserve a slot so parallel walkers cannot outrun the limit.

@@ -351,20 +351,21 @@ func (mrf *MetadataRemoteFile) RemoveFile(ctx context.Context, fileName string) 
 		return false, os.ErrPermission
 	}
 
-	// Prevent removal of category folders
 	cfg := mrf.configGetter()
-	if mrf.isCategoryFolder(normalizedName) || (isDeleteGuardRoot(normalizedName, cfg) && mrf.metadataService.DirectoryExists(normalizedName)) {
-		slog.WarnContext(ctx, "Ignored removal request for protected category folder", "path", normalizedName)
-		// Return true (success) but do nothing. This prevents Sonarr/Radarr/rclone
-		// from logging "directory not empty" or "permission denied" errors.
-		return true, nil
-	}
 	limit, minutes := cfg.SABnzbd.DeleteGuardMaxFolders, cfg.SABnzbd.DeleteGuardWindowMinutes
 	if limit == 0 {
 		limit = 50
 	}
 	if minutes == 0 {
 		minutes = 10
+	}
+
+	// Prevent removal of category folders
+	if mrf.isCategoryFolder(normalizedName) || (isDeleteGuardRoot(normalizedName, cfg) && mrf.metadataService.DirectoryExists(normalizedName) && !mrf.isUncategorizedRelease(normalizedName, cfg, limit)) {
+		slog.WarnContext(ctx, "Ignored removal request for protected category folder", "path", normalizedName)
+		// Return true (success) but do nothing. This prevents Sonarr/Radarr/rclone
+		// from logging "directory not empty" or "permission denied" errors.
+		return true, nil
 	}
 	if category, release := deleteGuardPath(normalizedName, cfg); category != "" && release != "" && limit > 0 && minutes > 0 {
 		reservation, warn, guardErr := mrf.deleteGuard.reserve(category, release, limit, time.Duration(minutes)*time.Minute, time.Now())
