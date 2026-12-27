@@ -104,7 +104,7 @@ func repairOnImport(cfg *config.Config, category, downloadID *string) bool {
 		return false
 	}
 	stremio := (category != nil && *category == "stremio") || (downloadID != nil && strings.HasPrefix(*downloadID, "stremio:"))
-	return !(stremio && cfg.Stremio.EffectiveSkipRepair())
+	return !stremio || !cfg.Stremio.EffectiveSkipRepair()
 }
 
 // fastFailOutcome decides what the sweep does with a damaged release:

@@ -281,8 +281,8 @@ func TestStremioPlayFallbackReachesReleaseBehindSkippedCandidates(t *testing.T) 
 		// the same release as the first candidate, so the burst fetches it once.
 		repeatTitle := fmt.Sprintf("%s.REPEAT%d", expiredPlayTitle, i)
 		repeats = append(repeats, sanitizeFilename(repeatTitle))
-		results.WriteString(fmt.Sprintf(`,{"title":"%s","downloadUrl":"https://indexer.example/budget-repeat-%d.nzb","protocol":"usenet","guid":"%s"}`,
-			repeatTitle, i, firstGUID))
+		fmt.Fprintf(&results, `,{"title":"%s","downloadUrl":"https://indexer.example/budget-repeat-%d.nzb","protocol":"usenet","guid":"%s"}`,
+			repeatTitle, i, firstGUID)
 	}
 	liveTitle := expiredPlayTitle + ".LIVE"
 	results.WriteString(`,{"title":"` + liveTitle + `","downloadUrl":"https://indexer.example/budget-live.nzb","protocol":"usenet","guid":"budget-live-guid"}]`)

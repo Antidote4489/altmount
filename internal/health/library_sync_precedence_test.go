@@ -68,9 +68,10 @@ func TestSyncLibrary_PrefersLibraryOverImportPath(t *testing.T) {
 
 				// Exercise discovery, an ARR-linked row, and healing a stale import path.
 				for pass := range 3 {
-					if pass == 1 {
+					switch pass {
+					case 1:
 						require.NoError(t, repo.UpdateLibraryPath(ctx, virtualPath, wantPath))
-					} else if pass == 2 {
+					case 2:
 						require.NoError(t, repo.UpdateLibraryPath(ctx, virtualPath, importPath))
 					}
 					worker.SyncLibrary(ctx, false)

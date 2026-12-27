@@ -482,7 +482,7 @@ func (g gapPatchIndex) Has(id string) bool { _, ok := g[id]; return ok }
 // 5120-byte segments, with segment 2 of part03 omitted from the NZB, using
 // the given patch store for the gap. It returns the import error and the
 // placeholder id the gap is known by.
-func importVolumeSetWithGap(t *testing.T, patches func(gapID string, payload []byte) gapPatchIndex) (*batteryEnv, error, string) {
+func importVolumeSetWithGap(t *testing.T, patches func(gapID string, payload []byte) gapPatchIndex) (*batteryEnv, string, error) {
 	t.Helper()
 	env := newBatteryEnv(t)
 	matches, err := filepath.Glob(filepath.Join("testdata", "rar_widthmismatch", "archive.part*.rar"))
@@ -531,7 +531,7 @@ func importVolumeSetWithGap(t *testing.T, patches func(gapID string, payload []b
 		}
 	}
 	_, _, err = env.runImport(nzb, "archive")
-	return env, err, gapID
+	return env, gapID, err
 }
 
 // TestImportBattery_RepairedNzbGapImportsHealthy closes the loop for an NZB
@@ -541,7 +541,7 @@ func importVolumeSetWithGap(t *testing.T, patches func(gapID string, payload []b
 // read the repaired bytes, so the inner file imports whole.
 func TestImportBattery_RepairedNzbGapImportsHealthy(t *testing.T) {
 	entries := loadManifest(t, "rar_widthmismatch")
-	env, err, gapID := importVolumeSetWithGap(t, func(gapID string, payload []byte) gapPatchIndex {
+	env, gapID, err := importVolumeSetWithGap(t, func(gapID string, payload []byte) gapPatchIndex {
 		return gapPatchIndex{gapID: payload}
 	})
 	if err != nil {
@@ -563,7 +563,7 @@ func TestImportBattery_RepairedNzbGapImportsHealthy(t *testing.T) {
 // Control for the test above: with no patch, the same gap is still damage.
 func TestImportBattery_UnrepairedNzbGapIsDamage(t *testing.T) {
 	entries := loadManifest(t, "rar_widthmismatch")
-	env, err, _ := importVolumeSetWithGap(t, func(string, []byte) gapPatchIndex { return gapPatchIndex{} })
+	env, _, err := importVolumeSetWithGap(t, func(string, []byte) gapPatchIndex { return gapPatchIndex{} })
 	if err != nil {
 		return // rejected as damaged
 	}
