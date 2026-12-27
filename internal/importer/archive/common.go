@@ -147,3 +147,72 @@ func ValidateSegmentIntegrity(ctx context.Context, content Content) error {
 
 	return nil
 }
+
+// SliceSegmentsForRange returns the slice of segment ranges covering [offset, offset+size-1]
+// This is similar to slicePartSegments in rar_processor.go
+func SliceSegmentsForRange(segments []*metapb.SegmentData, offset int64, size int64) ([]*metapb.SegmentData, int64, error) {
+	if size <= 0 {
+		return nil, 0, nil
+	}
+	if offset < 0 {
+		return nil, 0, errors.New("negative offset")
+	}
+
+	targetStart := offset
+	targetEnd := offset + size - 1
+	var covered int64
+	out := []*metapb.SegmentData{}
+
+	// cumulative absolute position across all segments
+	var absPos int64
+	for _, seg := range segments {
+		segSize := (seg.EndOffset - seg.StartOffset + 1)
+		if segSize <= 0 {
+			continue
+		}
+		segAbsStart := absPos
+		segAbsEnd := absPos + segSize - 1
+
+		// If segment ends before target range starts, skip
+		if segAbsEnd < targetStart {
+			absPos += segSize
+			continue
+		}
+		// If segment starts after target range ends, we can stop
+		if segAbsStart > targetEnd {
+			break
+		}
+
+		// Calculate overlap
+		overlapStart := max(segAbsStart, targetStart)
+		overlapEnd := min(segAbsEnd, targetEnd)
+
+		if overlapEnd >= overlapStart {
+			// Translate back to segment-relative offsets
+			relStart := seg.StartOffset + (overlapStart - segAbsStart)
+			relEnd := seg.StartOffset + (overlapEnd - segAbsStart)
+
+			if relStart < seg.StartOffset {
+				relStart = seg.StartOffset
+			}
+			if relEnd > seg.EndOffset {
+				relEnd = seg.EndOffset
+			}
+
+			out = append(out, &metapb.SegmentData{
+				Id:          seg.Id,
+				StartOffset: relStart,
+				EndOffset:   relEnd,
+				SegmentSize: seg.SegmentSize,
+			})
+			covered += (relEnd - relStart + 1)
+
+			if overlapEnd == targetEnd {
+				break
+			}
+		}
+		absPos += segSize
+	}
+
+	return out, covered, nil
+}

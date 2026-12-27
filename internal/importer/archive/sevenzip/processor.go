@@ -465,7 +465,7 @@ func (sz *sevenZipProcessor) mapOffsetToSegments(
 		}
 	}
 
-	slicedSegments, covered, err := sliceSegmentsForRange(allSegments, offset, size)
+	slicedSegments, covered, err := archive.SliceSegmentsForRange(allSegments, offset, size)
 	if err != nil {
 		return nil, fmt.Errorf("failed to slice segments: %w", err)
 	}
@@ -479,75 +479,6 @@ func (sz *sevenZipProcessor) mapOffsetToSegments(
 	}
 
 	return slicedSegments, nil
-}
-
-// sliceSegmentsForRange returns the slice of segment ranges covering [offset, offset+size-1]
-// This is similar to slicePartSegments in rar_processor.go
-func sliceSegmentsForRange(segments []*metapb.SegmentData, offset int64, size int64) ([]*metapb.SegmentData, int64, error) {
-	if size <= 0 {
-		return nil, 0, nil
-	}
-	if offset < 0 {
-		return nil, 0, errors.NewNonRetryableError("negative offset", nil)
-	}
-
-	targetStart := offset
-	targetEnd := offset + size - 1
-	var covered int64
-	out := []*metapb.SegmentData{}
-
-	// cumulative absolute position across all segments
-	var absPos int64
-	for _, seg := range segments {
-		segSize := (seg.EndOffset - seg.StartOffset + 1)
-		if segSize <= 0 {
-			continue
-		}
-		segAbsStart := absPos
-		segAbsEnd := absPos + segSize - 1
-
-		// If segment ends before target range starts, skip
-		if segAbsEnd < targetStart {
-			absPos += segSize
-			continue
-		}
-		// If segment starts after target range ends, we can stop
-		if segAbsStart > targetEnd {
-			break
-		}
-
-		// Calculate overlap
-		overlapStart := max(segAbsStart, targetStart)
-		overlapEnd := min(segAbsEnd, targetEnd)
-
-		if overlapEnd >= overlapStart {
-			// Translate back to segment-relative offsets
-			relStart := seg.StartOffset + (overlapStart - segAbsStart)
-			relEnd := seg.StartOffset + (overlapEnd - segAbsStart)
-
-			if relStart < seg.StartOffset {
-				relStart = seg.StartOffset
-			}
-			if relEnd > seg.EndOffset {
-				relEnd = seg.EndOffset
-			}
-
-			out = append(out, &metapb.SegmentData{
-				Id:          seg.Id,
-				StartOffset: relStart,
-				EndOffset:   relEnd,
-				SegmentSize: seg.SegmentSize,
-			})
-			covered += (relEnd - relStart + 1)
-
-			if overlapEnd == targetEnd {
-				break
-			}
-		}
-		absPos += segSize
-	}
-
-	return out, covered, nil
 }
 
 // extractBaseFilename extracts the base filename without the part suffix
@@ -1048,7 +979,7 @@ func (sz *sevenZipProcessor) mapNestedFileFlat(ctx context.Context, af rardecode
 		}
 
 		// Slice outer segments at the inner file's data offset
-		sliced, covered, err := sliceSegmentsForRange(outerContent.Segments, part.DataOffset, part.PackedSize)
+		sliced, covered, err := archive.SliceSegmentsForRange(outerContent.Segments, part.DataOffset, part.PackedSize)
 		if err != nil {
 			sz.log.ErrorContext(ctx, "Failed slicing nested part segments", "error", err, "part_path", part.Path, "file", af.Name)
 			continue

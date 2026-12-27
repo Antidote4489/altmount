@@ -1966,6 +1966,13 @@ func (p *Parser) propagateArchiveType(parsed *ParsedNzb) {
 	}
 }
 
+// Reclassify recomputes the NZB type and archive flags after the file list
+// changed post-parse (e.g. zip wrappers unwrapped into their entries).
+func (p *Parser) Reclassify(parsed *ParsedNzb) {
+	parsed.Type = p.determineNzbType(parsed.Files)
+	p.propagateArchiveType(parsed)
+}
+
 // GetMetadata extracts metadata from the NZB head section
 func (p *Parser) GetMetadata(nzbXML *nzbparser.Nzb) map[string]string {
 	metadata := make(map[string]string)

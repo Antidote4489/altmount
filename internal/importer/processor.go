@@ -1369,6 +1369,14 @@ func (proc *Processor) ProcessNzbFile(ctx context.Context, filePath, relativePat
 		}
 	}
 
+	// Zip-wrapped releases (old scene style: one stored RAR volume per zip)
+	// become their entries so the archive pipeline below can see them.
+	if parsed.Type != parser.NzbTypeStrm && proc.poolManager.HasPool() {
+		if err := proc.unwrapZips(ctx, parsed); err != nil {
+			return "", nil, err
+		}
+	}
+
 	// Attach extracted files metadata if available (optimization)
 	if len(extractedFiles) > 0 {
 		parsed.ExtractedFiles = extractedFiles
