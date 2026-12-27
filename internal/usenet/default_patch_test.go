@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"testing"
 
 	"github.com/kipsilabs/altmount/internal/testsupport/fakepool"
@@ -39,5 +40,18 @@ func TestReaderUsesDefaultPatchLookup(t *testing.T) {
 	}
 	if !bytes.Equal(got[2*segSize:3*segSize], patch) {
 		t.Fatalf("segment 2 = %v, want the repaired payload", got[2*segSize:3*segSize])
+	}
+}
+
+// The last article of a RAR volume holds more than the file inside uses. Its patch
+// is the whole article and must be served, not replaced by zeros.
+func TestReaderServesPatchLongerThanItsSegment(t *testing.T) {
+	patch := []byte{1, 2, 3, 4, 5, 6}
+	b := &UsenetReader{holeHooks: &HoleHooks{PatchLookup: func(string) []byte { return patch }}, log: slog.Default()}
+	if got := b.patchFor(t.Context(), &segment{Id: "a", End: 3}); !bytes.Equal(got, patch) {
+		t.Errorf("got %v, want the patch", got)
+	}
+	if got := b.patchFor(t.Context(), &segment{Id: "a", End: 6}); got != nil {
+		t.Errorf("got %v for a segment that the patch does not cover", got)
 	}
 }

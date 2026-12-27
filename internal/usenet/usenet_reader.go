@@ -81,6 +81,15 @@ func SetDefaultPatchLookup(fn func(segID string) []byte) {
 	defaultPatchLookup.Store(&fn)
 }
 
+// DefaultPatch returns the repaired payload of an article from the process-wide
+// patch lookup, or nil.
+func DefaultPatch(segID string) []byte {
+	if fn := defaultPatchLookup.Load(); fn != nil {
+		return (*fn)(segID)
+	}
+	return nil
+}
+
 // patchLookupFor returns the reader's own PatchLookup, falling back to the
 // process-wide default.
 func (b *UsenetReader) patchLookupFor() func(segID string) []byte {
@@ -933,8 +942,10 @@ func (b *UsenetReader) fetchAttempts(ctx context.Context, cp pool.NntpClient, se
 }
 
 // patchFor returns the repaired payload for a segment when the owner's
-// PatchLookup has one of exactly the right size, else nil. Runs on download
-// goroutines; PatchLookup must be fast local I/O.
+// PatchLookup has one that covers it, else nil. A patch is the whole article, and a
+// file can end before its article does: the last article of a RAR volume also holds
+// the end of the archive. Runs on download goroutines; PatchLookup must be fast
+// local I/O.
 func (b *UsenetReader) patchFor(ctx context.Context, s *segment) []byte {
 	lookup := b.patchLookupFor()
 	if lookup == nil {
@@ -944,8 +955,8 @@ func (b *UsenetReader) patchFor(ctx context.Context, s *segment) []byte {
 	if p == nil {
 		return nil
 	}
-	if int64(len(p)) != s.End+1 {
-		b.log.WarnContext(ctx, "Repaired payload size mismatch, ignoring patch",
+	if int64(len(p)) < s.End+1 {
+		b.log.WarnContext(ctx, "Repaired payload is too short, ignoring patch",
 			"segment_id", s.Id, "patch_bytes", len(p), "want", s.End+1)
 		return nil
 	}
