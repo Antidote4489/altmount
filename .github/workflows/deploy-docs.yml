@@ -19,6 +19,8 @@ concurrency:
 
 jobs:
   build:
+    # The docs site is only published upstream; forks skip it (and deploy with it).
+    if: github.repository == 'kipsilabs/altmount'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
