@@ -111,6 +111,8 @@ jobs:
   publish-dev-binaries:
     name: Publish Dev CLI Binaries
     needs: prepare-dev-release
+    # CLI binaries only build upstream; forks skip them.
+    if: github.repository == 'kipsilabs/altmount'
     permissions:
       contents: write
     uses: ./.github/workflows/build-cli.yml

@@ -137,6 +137,8 @@ jobs:
 
   build-cli:
     needs: [prepare-release, build-frontend]
+    # CLI binaries only build upstream; forks skip them.
+    if: github.repository == 'kipsilabs/altmount'
     permissions:
       contents: write
     uses: ./.github/workflows/build-cli.yml
