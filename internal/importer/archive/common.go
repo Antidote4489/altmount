@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/kipsilabs/altmount/internal/compressed"
+	"github.com/kipsilabs/altmount/internal/config"
 	"github.com/kipsilabs/altmount/internal/importer/filesystem"
 	"github.com/kipsilabs/altmount/internal/importer/parser/fileinfo"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
@@ -92,25 +92,23 @@ type ClipBoundary struct {
 	Delta90k int64 `json:"delta_90k"`
 }
 
-// maxCompressedVideo is lower than the limit for other files, as playback would
-// have to wait for the whole video to be unpacked.
-const maxCompressedVideo = 100 << 20
-
-// UnpackLimits says in an error which compressed files are supported.
-var UnpackLimits = fmt.Sprintf("only unencrypted, non-solid files up to %d MB (videos: %d MB) are unpacked",
-	compressed.MaxFileSize>>20, maxCompressedVideo>>20)
+// DescribeUnpackLimits says in an error which compressed files are supported.
+func DescribeUnpackLimits(limits config.UnpackLimits) string {
+	return fmt.Sprintf("only unencrypted, non-solid files up to %d MB (videos: %d MB) are unpacked",
+		limits.File>>20, limits.Video>>20)
+}
 
 // CanUnpackOnOpen reports whether a compressed archive member may be unpacked
 // when it is opened. Files the importer has to look into itself (archives, disc
 // images, PAR2) need random access and stay unsupported.
-func CanUnpackOnOpen(name string, packedSize, size int64) bool {
+func CanUnpackOnOpen(limits config.UnpackLimits, name string, packedSize, size int64) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".iso", ".par2", ".zip":
 		return false
 	}
-	limit := int64(compressed.MaxFileSize)
+	limit := limits.File
 	if fileinfo.IsVideoFile(name) {
-		limit = maxCompressedVideo
+		limit = limits.Video
 	}
 	return packedSize > 0 && packedSize <= limit && size > 0 && size <= limit &&
 		!fileinfo.IsRarFile(name) && !fileinfo.Is7zFile(name)

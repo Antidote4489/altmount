@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/kipsilabs/altmount/internal/config"
 	"github.com/kipsilabs/altmount/internal/importer/archive"
 	"github.com/kipsilabs/altmount/internal/importer/filesystem"
 	"github.com/kipsilabs/altmount/internal/importer/parser"
@@ -49,7 +50,7 @@ func (proc *Processor) unwrapZips(ctx context.Context, parsed *parser.ParsedNzb)
 	open := func(f parser.ParsedFile) (fs.File, error) {
 		return filesystem.NewUsenetFileSystem(ctx, proc.poolManager, []parser.ParsedFile{f}, 1, nil, readTimeout, cache).Open(f.Filename)
 	}
-	files, err := unwrapZipFiles(ctx, open, parsed.Files)
+	files, err := unwrapZipFiles(ctx, open, parsed.Files, proc.configGetter().GetImportUnpackLimits())
 	if err != nil {
 		return err
 	}
@@ -74,14 +75,14 @@ type zipOpener func(f parser.ParsedFile) (fs.File, error)
 // unwrapZipFiles expands every zip wrapper in files read through open. A zip
 // that cannot be read or holds no usable entries is kept as-is, so imports are
 // never worse off than without unwrapping.
-func unwrapZipFiles(ctx context.Context, open zipOpener, files []parser.ParsedFile) ([]parser.ParsedFile, error) {
+func unwrapZipFiles(ctx context.Context, open zipOpener, files []parser.ParsedFile, limits config.UnpackLimits) ([]parser.ParsedFile, error) {
 	out := make([]parser.ParsedFile, 0, len(files))
 	for _, f := range files {
 		if !isZipWrapper(f) {
 			out = append(out, f)
 			continue
 		}
-		entries, skipped, err := openZipEntries(ctx, open, f)
+		entries, skipped, err := openZipEntries(ctx, open, f, limits)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -98,7 +99,7 @@ func unwrapZipFiles(ctx context.Context, open zipOpener, files []parser.ParsedFi
 	return out, nil
 }
 
-func openZipEntries(ctx context.Context, open zipOpener, f parser.ParsedFile) ([]parser.ParsedFile, int, error) {
+func openZipEntries(ctx context.Context, open zipOpener, f parser.ParsedFile, limits config.UnpackLimits) ([]parser.ParsedFile, int, error) {
 	file, err := open(f)
 	if err != nil {
 		return nil, 0, err
@@ -108,7 +109,7 @@ func openZipEntries(ctx context.Context, open zipOpener, f parser.ParsedFile) ([
 	if !ok {
 		return nil, 0, fmt.Errorf("zip source does not support seeking")
 	}
-	entries, skipped, err := archive.ListZipEntries(ctx, ra, f.Size)
+	entries, skipped, err := archive.ListZipEntries(ctx, ra, f.Size, limits)
 	if err != nil {
 		return nil, skipped, err
 	}

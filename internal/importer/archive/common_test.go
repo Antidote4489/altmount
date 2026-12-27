@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/kipsilabs/altmount/internal/compressed"
+	"github.com/kipsilabs/altmount/internal/config"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 )
 
@@ -59,7 +60,12 @@ func TestValidateSegmentIntegrityUsesPackedSize(t *testing.T) {
 }
 
 func TestCanUnpackOnOpen(t *testing.T) {
-	const limit = compressed.MaxFileSize
+	if config.MaxUnpackMB != compressed.MaxFileSize>>20 {
+		t.Error("the highest configurable limit is not what can be unpacked")
+	}
+	video := 50
+	cfg := &config.Config{Import: config.ImportConfig{MaxUnpackVideoSizeMB: &video}}
+	const limit = 2 << 30
 	for _, tc := range []struct {
 		name         string
 		packed, size int64
@@ -69,15 +75,15 @@ func TestCanUnpackOnOpen(t *testing.T) {
 		{"page.jpg", limit, limit, true},
 		{"page.jpg", 10, limit + 1, false},
 		{"page.jpg", limit + 1, 20, false},
-		{"sample.mkv", 100 << 20, 100 << 20, true},
-		{"movie.mkv", 10, 100<<20 + 1, false},
+		{"sample.mkv", 50 << 20, 50 << 20, true},
+		{"movie.mkv", 10, 50<<20 + 1, false},
 		{"empty.jpg", 0, 0, false},
 		{"disc.ISO", 10, 20, false},
 		{"inner.zip", 10, 20, false},
 		{"inner.r05", 10, 20, false},
 		{"inner.7z", 10, 20, false},
 	} {
-		if got := CanUnpackOnOpen(tc.name, tc.packed, tc.size); got != tc.want {
+		if got := CanUnpackOnOpen(cfg.GetImportUnpackLimits(), tc.name, tc.packed, tc.size); got != tc.want {
 			t.Errorf("CanUnpackOnOpen(%q, %d, %d) = %v", tc.name, tc.packed, tc.size, got)
 		}
 	}

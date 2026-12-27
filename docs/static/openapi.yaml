@@ -4296,6 +4296,10 @@ components:
           type: integer
         max_processor_workers:
           type: integer
+        max_unpack_size_mb:
+          type: integer
+        max_unpack_video_size_mb:
+          type: integer
         queue_processing_interval_seconds:
           description: Interval in seconds
           type: integer
@@ -4312,6 +4316,8 @@ components:
             pool
 
             size, and an explicit 0 when the operator has disabled it entirely.
+          type: integer
+        unpack_cache_size_mb:
           type: integer
         watch_dir:
           type: string
@@ -5681,6 +5687,14 @@ components:
           type: integer
         max_processor_workers:
           type: integer
+        max_unpack_size_mb:
+          description: |-
+            MaxUnpackSizeMB and MaxUnpackVideoSizeMB limit the compressed archive members
+            that are imported, to be unpacked when opened. nil uses the default (2048 and
+            400), 0 imports none; at most 4095.
+          type: integer
+        max_unpack_video_size_mb:
+          type: integer
         queue_processing_interval_seconds:
           type: integer
         read_timeout_seconds:
@@ -5726,6 +5740,11 @@ components:
             reservation. A plain int cannot express that difference, since YAML omits
 
             and YAML-zero both decode to 0.
+          type: integer
+        unpack_cache_size_mb:
+          description: |-
+            UnpackCacheSizeMB limits the disk space for unpacked archive members. nil uses
+            the default (4096). A single larger file is still kept.
           type: integer
         verify_content:
           description: |-

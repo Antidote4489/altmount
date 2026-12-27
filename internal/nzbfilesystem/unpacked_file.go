@@ -22,8 +22,7 @@ import (
 )
 
 const (
-	unpackCacheBytes = 4 << 30
-	unpackCacheTTL   = time.Hour
+	unpackCacheTTL = time.Hour
 	// A hostile header can make one decoder allocate over 300 MB.
 	maxUnpackers = 2
 	// maxDecodeTime, plus the time a file takes at minDecodeSpeed, bounds the
@@ -84,7 +83,7 @@ type unpackResult struct {
 // times do not download and unpack it each time.
 //
 // ponytail: files that are open while they are dropped from the cache take space on
-// top of unpackCacheBytes; refuse to open more if that ever fills a disk.
+// top of the configured cache size; refuse to open more if that ever fills a disk.
 var unpacked = struct {
 	mu    sync.Mutex
 	files *expirable.LRU[unpackKey, unpackResult]
@@ -99,8 +98,9 @@ var unpacked = struct {
 	slots: make(chan struct{}, maxUnpackers),
 }
 
-// makeRoom drops the oldest files until one of the given size fits.
-func makeRoom(size int64) {
+// makeRoom drops the oldest files until one of the given size fits into limit bytes,
+// or none are left: a file larger than the whole cache is still kept.
+func makeRoom(size, limit int64) {
 	unpacked.mu.Lock()
 	defer unpacked.mu.Unlock()
 	for _, v := range unpacked.files.Values() {
@@ -108,7 +108,7 @@ func makeRoom(size int64) {
 			size += v.data.size
 		}
 	}
-	for size > unpackCacheBytes {
+	for size > limit {
 		_, v, ok := unpacked.files.RemoveOldest()
 		if !ok {
 			break
@@ -179,6 +179,7 @@ type unpackedFile struct {
 	key         unpackKey
 	decode      Unpacker
 	dir         string        // where unpacked files are kept
+	cacheBytes  int64         // how much space they may take
 	tracker     StreamTracker // nil when the stream is not tracked
 	streamID    string
 
@@ -187,7 +188,7 @@ type unpackedFile struct {
 	data *unpackedData
 }
 
-func newUnpackedFile(packed *MetadataVirtualFile, c *metapb.Compression, decode Unpacker, dir string) (*unpackedFile, error) {
+func newUnpackedFile(packed *MetadataVirtualFile, c *metapb.Compression, decode Unpacker, dir string, cacheBytes int64) (*unpackedFile, error) {
 	f := &unpackedFile{
 		MetadataVirtualFile: packed,
 		compression:         c,
@@ -195,6 +196,7 @@ func newUnpackedFile(packed *MetadataVirtualFile, c *metapb.Compression, decode 
 		modTime:             getFileModTime(packed.meta.ModifiedAt),
 		decode:              decode,
 		dir:                 dir,
+		cacheBytes:          cacheBytes,
 		streamID:            packed.streamID,
 	}
 	source, err := proto.MarshalOptions{Deterministic: true}.Marshal(&metapb.FileMetadata{
@@ -279,7 +281,7 @@ func (f *unpackedFile) unpack() (any, error) {
 	if f.decode == nil {
 		return nil, errors.New("no decoder for compressed archive members")
 	}
-	makeRoom(f.size)
+	makeRoom(f.size, f.cacheBytes)
 	data, src, err := f.unpackToDisk()
 	if f.ctx.Err() != nil {
 		if data != nil {

@@ -15,6 +15,7 @@ import (
 
 	concpool "github.com/sourcegraph/conc/pool"
 
+	"github.com/kipsilabs/altmount/internal/config"
 	"github.com/kipsilabs/altmount/internal/encryption/aes"
 	"github.com/kipsilabs/altmount/internal/importer/archive"
 	"github.com/kipsilabs/altmount/internal/importer/filesystem"
@@ -99,6 +100,7 @@ type ProcessArchiveOptions struct {
 	MaxPrefetch            int
 	ReadTimeout            time.Duration
 	IsoAnalyzeTimeout      time.Duration
+	UnpackLimits           config.UnpackLimits
 	ExpandBlurayIso        bool
 	FilterSamples          bool
 	RenameToNzbName        bool
@@ -212,7 +214,7 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 
 	// Zips and RAR sets inside the archive become their contents; runs first so
 	// an ISO inside them still reaches ISO expansion below.
-	rarContents, err := archive.ExpandNestedArchives(ctx, rarContents, poolManager, maxPrefetch, readTimeout, rarProcessor.ExtractNestedRars)
+	rarContents, err := archive.ExpandNestedArchives(ctx, rarContents, poolManager, maxPrefetch, readTimeout, opts.UnpackLimits, rarProcessor.ExtractNestedRars)
 	if err != nil {
 		return err
 	}

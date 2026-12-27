@@ -19,8 +19,10 @@ import (
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 )
 
-// MaxFileSize is the largest file (packed or unpacked) that is unpacked on open.
-const MaxFileSize = 2 << 30
+// MaxFileSize is the largest file (packed or unpacked) that can be unpacked, as
+// RAR4 headers hold 32-bit sizes. The configured import limits are at most this;
+// they do not apply here, so that lowering them keeps imported files readable.
+const MaxFileSize = 4<<30 - 1
 
 // maxWindow limits the decoder's memory. A file can ask for up to 4 GB; RAR uses
 // 32 MB unless told otherwise.

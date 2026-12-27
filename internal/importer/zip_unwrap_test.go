@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/kipsilabs/altmount/internal/config"
 	"github.com/kipsilabs/altmount/internal/importer/parser"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 )
@@ -80,7 +81,7 @@ func TestUnwrapZipFiles(t *testing.T) {
 		{Filename: "aa0202.par2", IsPar2Archive: true},
 	}
 
-	got, err := unwrapZipFiles(context.Background(), func(f parser.ParsedFile) (fs.File, error) { return os.DirFS(dir).Open(f.Filename) }, files)
+	got, err := unwrapZipFiles(context.Background(), func(f parser.ParsedFile) (fs.File, error) { return os.DirFS(dir).Open(f.Filename) }, files, (&config.Config{}).GetImportUnpackLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +130,7 @@ func TestUnwrapZipFilesKeepsUnusableZip(t *testing.T) {
 		{Filename: "broken.zip", Size: 9, Segments: chunkSegments([]byte("not a zip"), 1000)},
 		{Filename: "book.epub", FirstSegmentBytes: zipMagic},
 	}
-	got, err := unwrapZipFiles(context.Background(), func(f parser.ParsedFile) (fs.File, error) { return os.DirFS(dir).Open(f.Filename) }, files)
+	got, err := unwrapZipFiles(context.Background(), func(f parser.ParsedFile) (fs.File, error) { return os.DirFS(dir).Open(f.Filename) }, files, (&config.Config{}).GetImportUnpackLimits())
 	if err != nil {
 		t.Fatal(err)
 	}

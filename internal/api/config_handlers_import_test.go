@@ -115,3 +115,61 @@ func TestRSSConfigMasksAndPreservesSavedFeed(t *testing.T) {
 	require.Equal(t, http.StatusOK, result.StatusCode)
 	require.Empty(t, manager.GetConfig().Import.RSSFeedURL)
 }
+
+func TestUnpackLimitsConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	manager := config.NewManager(config.DefaultConfig(), path)
+	s := &Server{configManager: manager}
+	app := fiber.New()
+	app.Patch("/api/config/:section", s.handlePatchConfigSection)
+
+	defaults := config.UnpackLimits{File: 2 << 30, Video: 400 << 20}
+	require.Equal(t, defaults, manager.GetConfig().GetImportUnpackLimits())
+	set := config.UnpackLimits{File: 4095 << 20, Video: 0}
+	for _, tc := range []struct {
+		file, video string
+		ok          bool
+		want        config.UnpackLimits
+	}{
+		{"4095", "0", true, set},
+		{"4096", "0", false, set},
+		{"1", "-1", false, set},
+		{"null", "null", true, defaults}, // a cleared field
+	} {
+		request := httptest.NewRequest(http.MethodPatch, "/api/config/import",
+			strings.NewReader(`{"import":{"max_unpack_size_mb":`+tc.file+`,"max_unpack_video_size_mb":`+tc.video+`}}`))
+		request.Header.Set("Content-Type", "application/json")
+		result, err := app.Test(request)
+		require.NoError(t, err)
+		result.Body.Close()
+		require.Equal(t, tc.ok, result.StatusCode == http.StatusOK, "%s/%s: %d", tc.file, tc.video, result.StatusCode)
+		require.Equal(t, tc.want, manager.GetConfig().GetImportUnpackLimits())
+		saved, err := config.LoadConfig(path)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, saved.GetImportUnpackLimits())
+	}
+}
+
+func TestUnpackCacheSizeConfig(t *testing.T) {
+	manager := config.NewManager(config.DefaultConfig(), filepath.Join(t.TempDir(), "config.yaml"))
+	s := &Server{configManager: manager}
+	app := fiber.New()
+	app.Patch("/api/config/:section", s.handlePatchConfigSection)
+	for _, tc := range []struct {
+		value  string
+		status int
+		want   int64
+	}{
+		{"8192", http.StatusOK, 8 << 30},
+		{"0", http.StatusBadRequest, 8 << 30},
+		{"null", http.StatusOK, 4 << 30}, // a cleared field
+	} {
+		request := httptest.NewRequest(http.MethodPatch, "/api/config/import", strings.NewReader(`{"import":{"unpack_cache_size_mb":`+tc.value+`}}`))
+		request.Header.Set("Content-Type", "application/json")
+		result, err := app.Test(request)
+		require.NoError(t, err)
+		result.Body.Close()
+		require.Equal(t, tc.status, result.StatusCode, tc.value)
+		require.Equal(t, tc.want, manager.GetConfig().GetImportUnpackCacheBytes())
+	}
+}

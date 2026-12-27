@@ -174,7 +174,7 @@ func TestExpandNestedArchives_EncryptedParent(t *testing.T) {
 				})
 			}
 
-			got, err := archive.ExpandNestedArchives(context.Background(), contents, env.proc.poolManager, 1, 0, env.proc.rarProcessor.ExtractNestedRars)
+			got, err := archive.ExpandNestedArchives(context.Background(), contents, env.proc.poolManager, 1, 0, env.cfg.GetImportUnpackLimits(), env.proc.rarProcessor.ExtractNestedRars)
 			require.NoError(t, err)
 			got = slices.DeleteFunc(got, func(c archive.Content) bool { return c.Filename == "file_id.diz" })
 			require.Len(t, got, 1)

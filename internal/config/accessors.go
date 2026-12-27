@@ -358,6 +358,39 @@ func (c *Config) GetImportAllowPartialArchives() bool {
 	return c.Import.AllowPartialArchives != nil && *c.Import.AllowPartialArchives
 }
 
+// MaxUnpackMB is the highest unpack limit that can be set: compressed.MaxFileSize,
+// which is not imported as it would link the RAR decoder into every user of config.
+const MaxUnpackMB = 4095
+
+// UnpackLimits holds the largest compressed archive members, in bytes, that are
+// imported to be unpacked when opened.
+type UnpackLimits struct {
+	File  int64
+	Video int64 // lower by default, as playback has to wait for the whole video
+}
+
+// GetImportUnpackLimits returns the limits for compressed archive members, by
+// default 2 GB and 400 MB for videos.
+func (c *Config) GetImportUnpackLimits() UnpackLimits {
+	limits := UnpackLimits{File: 2048 << 20, Video: 400 << 20}
+	if v := c.Import.MaxUnpackSizeMB; v != nil {
+		limits.File = int64(*v) << 20
+	}
+	if v := c.Import.MaxUnpackVideoSizeMB; v != nil {
+		limits.Video = int64(*v) << 20
+	}
+	return limits
+}
+
+// GetImportUnpackCacheBytes returns how much disk space unpacked archive members may
+// take (default 4 GB).
+func (c *Config) GetImportUnpackCacheBytes() int64 {
+	if v := c.Import.UnpackCacheSizeMB; v != nil {
+		return int64(*v) << 20
+	}
+	return 4096 << 20
+}
+
 // GetHealthVerifyContent returns whether health checks should probe media
 // files for a valid container signature.
 func (c *Config) GetHealthVerifyContent() bool {

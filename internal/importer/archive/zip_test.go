@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/kipsilabs/altmount/internal/compressed"
+	"github.com/kipsilabs/altmount/internal/config"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 )
 
@@ -41,7 +42,7 @@ func TestListZipEntriesNestedAndAdapter(t *testing.T) {
 	outer := storedZip(t, map[string][]byte{"../../sub/inner.zip": inner}, "info.nfo")
 
 	// Read through the ReadSeeker adapter, as the RAR/7z path does.
-	entries, skipped, err := ListZipEntries(context.Background(), &seekReaderAt{rs: bytes.NewReader(outer)}, int64(len(outer)))
+	entries, skipped, err := ListZipEntries(context.Background(), &seekReaderAt{rs: bytes.NewReader(outer)}, int64(len(outer)), (&config.Config{}).GetImportUnpackLimits())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestExpandNestedArchivesStopsAtMaxDepth(t *testing.T) {
 		rounds++
 		return contents, nil
 	}
-	got , err := ExpandNestedArchives(context.Background(), []Content{{Filename: "again.rar"}}, nil, 1, 0, endless)
+	got, err := ExpandNestedArchives(context.Background(), []Content{{Filename: "again.rar"}}, nil, 1, 0, (&config.Config{}).GetImportUnpackLimits(), endless)
 	if err != nil {
 		t.Fatal(err)
 	}

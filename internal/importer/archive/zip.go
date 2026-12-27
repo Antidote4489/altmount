@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kipsilabs/altmount/internal/config"
 	"github.com/kipsilabs/altmount/internal/importer/filesystem"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 	"github.com/kipsilabs/altmount/internal/pool"
@@ -42,11 +43,11 @@ func IsZipName(name string) bool {
 // that fails to parse is returned as a plain entry. skipped counts members
 // that are encrypted, or compressed and not fit for unpacking on open; if one of
 // those is media or an archive, the zip as a whole is rejected.
-func ListZipEntries(ctx context.Context, ra io.ReaderAt, size int64) (entries []ZipEntry, skipped int, err error) {
-	return listZipEntries(ctx, ra, size, 0, "", 0)
+func ListZipEntries(ctx context.Context, ra io.ReaderAt, size int64, limits config.UnpackLimits) (entries []ZipEntry, skipped int, err error) {
+	return listZipEntries(ctx, ra, size, limits, 0, "", 0)
 }
 
-func listZipEntries(ctx context.Context, ra io.ReaderAt, size, base int64, dir string, depth int) ([]ZipEntry, int, error) {
+func listZipEntries(ctx context.Context, ra io.ReaderAt, size int64, limits config.UnpackLimits, base int64, dir string, depth int) ([]ZipEntry, int, error) {
 	zr, err := zip.NewReader(ra, size)
 	if err != nil {
 		return nil, 0, err
@@ -62,7 +63,7 @@ func listZipEntries(ctx context.Context, ra io.ReaderAt, size, base int64, dir s
 		}
 		size, packed := int64(f.UncompressedSize64), int64(f.CompressedSize64)
 		var comp *metapb.Compression
-		if f.Method == zip.Deflate && CanUnpackOnOpen(f.Name, packed, size) {
+		if f.Method == zip.Deflate && CanUnpackOnOpen(limits, f.Name, packed, size) {
 			comp = &metapb.Compression{PackedSize: packed, Crc32: f.CRC32}
 		}
 		if f.Flags&0x1 != 0 || (comp == nil && (f.Method != zip.Store || packed != size)) {
@@ -86,7 +87,7 @@ func listZipEntries(ctx context.Context, ra io.ReaderAt, size, base int64, dir s
 			Compression: comp,
 		}
 		if comp == nil && depth+1 < MaxNestingDepth && IsZipName(e.Name) {
-			nested, n, err := listZipEntries(ctx, io.NewSectionReader(ra, off, e.Size), e.Size, e.Offset, path.Dir(e.Name), depth+1)
+			nested, n, err := listZipEntries(ctx, io.NewSectionReader(ra, off, e.Size), e.Size, limits, e.Offset, path.Dir(e.Name), depth+1)
 			skipped += n
 			if err == nil && len(nested) > 0 {
 				out = append(out, nested...)
@@ -107,7 +108,7 @@ type ExtractRarsFunc func(ctx context.Context, contents []Content) (extracted, r
 // zips of a round are unpacked together before looking for RAR sets, since old
 // scene releases ship one RAR volume per zip. Anything unreadable is kept as-is,
 // except that a RAR set returned with Content.Err fails the import.
-func ExpandNestedArchives(ctx context.Context, contents []Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration, extractRars ExtractRarsFunc) ([]Content, error) {
+func ExpandNestedArchives(ctx context.Context, contents []Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration, limits config.UnpackLimits, extractRars ExtractRarsFunc) ([]Content, error) {
 	var done []Content
 	for round := range MaxNestingDepth {
 		ctx := withDepth(ctx, 2+round)
@@ -117,7 +118,7 @@ func ExpandNestedArchives(ctx context.Context, contents []Content, poolManager p
 				members = append(members, c)
 				continue
 			}
-			expanded, skipped, err := expandZipContent(ctx, c, poolManager, maxPrefetch, readTimeout)
+			expanded, skipped, err := expandZipContent(ctx, c, poolManager, maxPrefetch, readTimeout, limits)
 			if err != nil || len(expanded) == 0 {
 				slog.WarnContext(ctx, "Keeping zip file unexpanded", "file", c.Filename, "skipped_entries", skipped, "error", err)
 				done = append(done, c)
@@ -146,7 +147,7 @@ func ExpandNestedArchives(ctx context.Context, contents []Content, poolManager p
 	return append(done, contents...), nil
 }
 
-func expandZipContent(ctx context.Context, c Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration) ([]Content, int, error) {
+func expandZipContent(ctx context.Context, c Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration, limits config.UnpackLimits) ([]Content, int, error) {
 	cache := filesystem.NewImportSegmentCache(0)
 	defer cache.LogStats(ctx, nil, "zip-structure")
 	fsys := filesystem.NewDecryptingFileSystem(ctx, poolManager, []filesystem.DecryptingFileEntry{DecryptingEntry(c)}, maxPrefetch, readTimeout, cache)
@@ -159,7 +160,7 @@ func expandZipContent(ctx context.Context, c Content, poolManager pool.Manager, 
 	if !ok {
 		return nil, 0, errors.New("zip source does not support seeking")
 	}
-	entries, skipped, err := ListZipEntries(ctx, &seekReaderAt{rs: rs}, c.Size)
+	entries, skipped, err := ListZipEntries(ctx, &seekReaderAt{rs: rs}, c.Size, limits)
 	if err != nil {
 		return nil, skipped, err
 	}

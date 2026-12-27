@@ -54,7 +54,7 @@ func openPacked(t *testing.T, client *fakepool.Client, meta *fileHandleMeta, c *
 		streamTracker: noopStreamTracker{},
 		maxPrefetch:   1,
 		meta:          meta,
-	}, c, decode, t.TempDir())
+	}, c, decode, t.TempDir(), 4<<30)
 	require.NoError(t, err)
 	t.Cleanup(func() { f.Close() })
 	return f
@@ -187,7 +187,7 @@ func TestUnpackCacheIsBounded(t *testing.T) {
 
 	dir := t.TempDir()
 	for i := range byte(5) {
-		makeRoom(1 << 30)
+		makeRoom(1<<30, 4<<30)
 		file, err := os.CreateTemp(dir, "")
 		require.NoError(t, err)
 		unpacked.files.Add(unpackKey{i}, unpackResult{data: &unpackedData{File: file, size: 1 << 30, refs: 1}})
@@ -197,6 +197,10 @@ func TestUnpackCacheIsBounded(t *testing.T) {
 	left, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Len(t, left, 4)
+	makeRoom(1<<30, 2<<30) // the limit was lowered
+	require.Equal(t, 1, unpacked.files.Len())
+	makeRoom(3<<30, 2<<30) // larger than the cache
+	require.Zero(t, unpacked.files.Len())
 
 	rest, err := io.ReadAll(f)
 	require.NoError(t, err)

@@ -343,7 +343,7 @@ func (mrf *MetadataRemoteFile) OpenFile(ctx context.Context, name string) (bool,
 	}
 
 	if fileMeta.Compression != nil {
-		f, err := newUnpackedFile(virtualFile, fileMeta.Compression, mrf.unpacker, mrf.unpackDir)
+		f, err := newUnpackedFile(virtualFile, fileMeta.Compression, mrf.unpacker, mrf.unpackDir, mrf.configGetter().GetImportUnpackCacheBytes())
 		if err != nil {
 			virtualFile.Close()
 			return true, nil, err

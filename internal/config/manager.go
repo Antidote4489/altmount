@@ -731,7 +731,15 @@ type ImportConfig struct {
 	AllowNestedRarExtraction *bool          `yaml:"allow_nested_rar_extraction" mapstructure:"allow_nested_rar_extraction" json:"allow_nested_rar_extraction,omitempty"`
 	// AllowPartialArchives, when true, imports the intact files of a RAR set with
 	// missing volumes instead of failing. Never applies to sets that hold a video.
-	AllowPartialArchives     *bool `yaml:"allow_partial_archives" mapstructure:"allow_partial_archives" json:"allow_partial_archives,omitempty"`
+	AllowPartialArchives *bool `yaml:"allow_partial_archives" mapstructure:"allow_partial_archives" json:"allow_partial_archives,omitempty"`
+	// MaxUnpackSizeMB and MaxUnpackVideoSizeMB limit the compressed archive members
+	// that are imported, to be unpacked when opened. nil uses the default (2048 and
+	// 400), 0 imports none; at most 4095.
+	MaxUnpackSizeMB      *int `yaml:"max_unpack_size_mb" mapstructure:"max_unpack_size_mb" json:"max_unpack_size_mb,omitempty"`
+	MaxUnpackVideoSizeMB *int `yaml:"max_unpack_video_size_mb" mapstructure:"max_unpack_video_size_mb" json:"max_unpack_video_size_mb,omitempty"`
+	// UnpackCacheSizeMB limits the disk space for unpacked archive members. nil uses
+	// the default (4096). A single larger file is still kept.
+	UnpackCacheSizeMB        *int  `yaml:"unpack_cache_size_mb" mapstructure:"unpack_cache_size_mb" json:"unpack_cache_size_mb,omitempty"`
 	ExpandBlurayIso          *bool `yaml:"expand_bluray_iso" mapstructure:"expand_bluray_iso" json:"expand_bluray_iso,omitempty"`
 	RenameToNzbName          *bool `yaml:"rename_to_nzb_name" mapstructure:"rename_to_nzb_name" json:"rename_to_nzb_name,omitempty"`
 	FilterSampleFiles        *bool `yaml:"filter_sample_files" mapstructure:"filter_sample_files" json:"filter_sample_files,omitempty"`
@@ -1295,6 +1303,15 @@ func (c *Config) Validate() error {
 	}
 	if v := c.Import.SegmentCheckTimeoutSeconds; v != nil && *v != 0 && (*v < 5 || *v > 300) {
 		return fmt.Errorf("import segment_check_timeout_seconds must be between 5 and 300, or 0 for the default")
+	}
+	if v := c.Import.MaxUnpackSizeMB; v != nil && (*v < 0 || *v > MaxUnpackMB) {
+		return fmt.Errorf("import max_unpack_size_mb must be between 0 and %d", MaxUnpackMB)
+	}
+	if v := c.Import.MaxUnpackVideoSizeMB; v != nil && (*v < 0 || *v > MaxUnpackMB) {
+		return fmt.Errorf("import max_unpack_video_size_mb must be between 0 and %d", MaxUnpackMB)
+	}
+	if v := c.Import.UnpackCacheSizeMB; v != nil && *v < 1 {
+		return fmt.Errorf("import unpack_cache_size_mb must be at least 1")
 	}
 
 	if c.Import.ReadTimeoutSeconds <= 0 {

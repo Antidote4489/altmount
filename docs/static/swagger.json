@@ -6417,6 +6417,12 @@
                 "max_processor_workers": {
                     "type": "integer"
                 },
+                "max_unpack_size_mb": {
+                    "type": "integer"
+                },
+                "max_unpack_video_size_mb": {
+                    "type": "integer"
+                },
                 "queue_processing_interval_seconds": {
                     "description": "Interval in seconds",
                     "type": "integer"
@@ -6433,6 +6439,9 @@
                 },
                 "stream_headroom_connections": {
                     "description": "StreamHeadroomConnections is nil when the reservation derives from pool\nsize, and an explicit 0 when the operator has disabled it entirely.",
+                    "type": "integer"
+                },
+                "unpack_cache_size_mb": {
                     "type": "integer"
                 },
                 "watch_dir": {
@@ -8280,6 +8289,13 @@
                 "max_processor_workers": {
                     "type": "integer"
                 },
+                "max_unpack_size_mb": {
+                    "description": "MaxUnpackSizeMB and MaxUnpackVideoSizeMB limit the compressed archive members\nthat are imported, to be unpacked when opened. nil uses the default (2048 and\n400), 0 imports none; at most 4095.",
+                    "type": "integer"
+                },
+                "max_unpack_video_size_mb": {
+                    "type": "integer"
+                },
                 "queue_processing_interval_seconds": {
                     "type": "integer"
                 },
@@ -8295,6 +8311,10 @@
                 },
                 "stream_headroom_connections": {
                     "description": "StreamHeadroomConnections is how many connections are held back from\nimport per active stream. On a saturated link those connections are slack\n— they are not converting into bytes — so handing them to playback costs\nlittle and measurably shortens stream latency. Past that point the pool\ncan no longer fill the link and import throughput really does fall.\n\nMeasured at 100 connections behind a 400 MB/s link: 8 is free (import\n358 vs 359 MB/s) and takes stream p50 190ms -\u003e 179ms; 32 costs ~13% import\nand takes p50 to 146ms and p99 245ms -\u003e 167ms. The right value depends on\nthe link rate and pool size, so it is a knob rather than a constant.\n0 disables the reservation entirely.\nA nil pointer means \"unset, use the default\"; an explicit 0 disables the\nreservation. A plain int cannot express that difference, since YAML omits\nand YAML-zero both decode to 0.",
+                    "type": "integer"
+                },
+                "unpack_cache_size_mb": {
+                    "description": "UnpackCacheSizeMB limits the disk space for unpacked archive members. nil uses\nthe default (4096). A single larger file is still kept.",
                     "type": "integer"
                 },
                 "verify_content": {

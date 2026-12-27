@@ -298,7 +298,7 @@ func TestGroupArchivesByBaseName(t *testing.T) {
 }
 
 func TestCheckForCompressedFiles(t *testing.T) {
-	rp := &rarProcessor{}
+	rp := testProcessor()
 
 	// Case 1: Video file is stored, sidecar .nfo is compressed -> MUST PASS (nil error)
 	filesWithStoredVideo := []rardecode.ArchiveFileInfo{

@@ -282,6 +282,9 @@ export interface ImportConfig {
 	watch_interval_seconds?: number | null;
 	allow_nested_rar_extraction?: boolean;
 	allow_partial_archives?: boolean;
+	max_unpack_size_mb?: number | null; // Largest compressed archive file to import (default 2048, 0 = none, max 4095)
+	max_unpack_video_size_mb?: number | null; // Same for videos (default 400)
+	unpack_cache_size_mb?: number | null; // Disk space for unpacked files (default 4096, min 1)
 	rename_to_nzb_name?: boolean;
 	filter_sample_files?: boolean;
 	failed_item_retention_hours?: number | null;
@@ -531,6 +534,9 @@ export interface ImportUpdateRequest {
 	watch_interval_seconds?: number | null;
 	allow_nested_rar_extraction?: boolean;
 	allow_partial_archives?: boolean;
+	max_unpack_size_mb?: number | null; // Largest compressed archive file to import (default 2048, 0 = none, max 4095)
+	max_unpack_video_size_mb?: number | null; // Same for videos (default 400)
+	unpack_cache_size_mb?: number | null; // Disk space for unpacked files (default 4096, min 1)
 	rename_to_nzb_name?: boolean;
 	filter_sample_files?: boolean;
 	history_retention_days?: number | null;

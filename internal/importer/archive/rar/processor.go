@@ -400,10 +400,11 @@ func (rh *rarProcessor) readCompressions(ctx context.Context, fsys fs.FS, files 
 	var mu sync.Mutex
 	out := make(map[memberKey]*metapb.Compression)
 	errs := make(map[memberKey]error)
+	limits := rh.configGetter().GetImportUnpackLimits()
 	p := concpool.New().WithMaxGoroutines(workers)
 	for _, af := range files {
 		if !af.Compressed || af.AnyEncrypted || len(af.Parts) == 0 ||
-			!archive.CanUnpackOnOpen(af.Name, af.TotalPackedSize, af.TotalUnpackedSize) {
+			!archive.CanUnpackOnOpen(limits, af.Name, af.TotalPackedSize, af.TotalUnpackedSize) {
 			continue
 		}
 		p.Go(func() {
@@ -474,6 +475,7 @@ func readPartHeader(fsys fs.FS, af rardecode.ArchiveFileInfo, part int) ([]byte,
 // streamed. Remaining non-media sidecars (such as .nfo or .txt) are ignored so stored
 // media files can proceed.
 func (rh *rarProcessor) checkForCompressedFiles(aggregatedFiles []rardecode.ArchiveFileInfo, compressions map[memberKey]*metapb.Compression) error {
+	limits := archive.DescribeUnpackLimits(rh.configGetter().GetImportUnpackLimits())
 	hasStoredMedia := false
 	for _, file := range aggregatedFiles {
 		isMedia := archive.IsStreamableOrMediaFile(file.Name)
@@ -484,7 +486,7 @@ func (rh *rarProcessor) checkForCompressedFiles(aggregatedFiles []rardecode.Arch
 					compressionInfo = fmt.Sprintf(" (uses %s compression)", file.CompressionMethod)
 				}
 				return errors.NewNonRetryableError(
-					fmt.Sprintf("compressed file cannot be unpacked: %s%s; %s", file.Name, compressionInfo, archive.UnpackLimits),
+					fmt.Sprintf("compressed file cannot be unpacked: %s%s; %s", file.Name, compressionInfo, limits),
 					nil,
 				)
 			}
@@ -498,7 +500,7 @@ func (rh *rarProcessor) checkForCompressedFiles(aggregatedFiles []rardecode.Arch
 		for _, file := range aggregatedFiles {
 			if file.Compressed && compressions[keyOf(file)] == nil {
 				return errors.NewNonRetryableError(
-					fmt.Sprintf("compressed file cannot be unpacked: %s; %s", file.Name, archive.UnpackLimits),
+					fmt.Sprintf("compressed file cannot be unpacked: %s; %s", file.Name, limits),
 					nil,
 				)
 			}

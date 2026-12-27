@@ -295,6 +295,83 @@ export function ImportConfigSection({
 							</p>
 						</fieldset>
 
+						<div className="grid min-w-0 grid-cols-1 gap-6 sm:grid-cols-2">
+							<fieldset className="fieldset min-w-0">
+								<legend className="fieldset-legend font-semibold">
+									Max Compressed File Size (MB)
+								</legend>
+								<input
+									type="number"
+									aria-label="Max Compressed File Size (MB)"
+									className="input input-bordered w-full min-w-0 max-w-full bg-base-100 font-mono text-sm"
+									value={formData.max_unpack_size_mb ?? ""}
+									placeholder="2048"
+									readOnly={isReadOnly}
+									min={0}
+									max={4095}
+									onChange={(e) =>
+										handleInputChange(
+											"max_unpack_size_mb",
+											e.target.value === "" ? null : Math.trunc(Number(e.target.value)),
+										)
+									}
+								/>
+								<p className="label min-w-0 max-w-full whitespace-normal break-words text-[11px] text-base-content/50">
+									Largest compressed file in a RAR or ZIP archive to import. It is unpacked to disk
+									when opened. Default: 2048, at most 4095. 0 imports none.
+								</p>
+							</fieldset>
+
+							<fieldset className="fieldset min-w-0">
+								<legend className="fieldset-legend font-semibold">
+									Max Compressed Video Size (MB)
+								</legend>
+								<input
+									type="number"
+									aria-label="Max Compressed Video Size (MB)"
+									className="input input-bordered w-full min-w-0 max-w-full bg-base-100 font-mono text-sm"
+									value={formData.max_unpack_video_size_mb ?? ""}
+									placeholder="400"
+									readOnly={isReadOnly}
+									min={0}
+									max={4095}
+									onChange={(e) =>
+										handleInputChange(
+											"max_unpack_video_size_mb",
+											e.target.value === "" ? null : Math.trunc(Number(e.target.value)),
+										)
+									}
+								/>
+								<p className="label min-w-0 max-w-full whitespace-normal break-words text-[11px] text-base-content/50">
+									The same limit for videos. Playback only starts once the whole video is downloaded
+									and unpacked. Default: 400, at most 4095. 0 imports none.
+								</p>
+							</fieldset>
+
+							<fieldset className="fieldset min-w-0">
+								<legend className="fieldset-legend font-semibold">Unpack Cache Size (MB)</legend>
+								<input
+									type="number"
+									aria-label="Unpack Cache Size (MB)"
+									className="input input-bordered w-full min-w-0 max-w-full bg-base-100 font-mono text-sm"
+									value={formData.unpack_cache_size_mb ?? ""}
+									placeholder="4096"
+									readOnly={isReadOnly}
+									min={1}
+									onChange={(e) =>
+										handleInputChange(
+											"unpack_cache_size_mb",
+											e.target.value === "" ? null : Math.trunc(Number(e.target.value)),
+										)
+									}
+								/>
+								<p className="label min-w-0 max-w-full whitespace-normal break-words text-[11px] text-base-content/50">
+									Disk space for unpacked files, which are kept for up to an hour. Files that are
+									open, or larger than the cache, can take more. Default: 4096.
+								</p>
+							</fieldset>
+						</div>
+
 						<div className="divider my-1 text-base-content/70" />
 
 						<div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
