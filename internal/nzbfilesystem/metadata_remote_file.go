@@ -361,7 +361,7 @@ func (mrf *MetadataRemoteFile) RemoveFile(ctx context.Context, fileName string) 
 	}
 
 	// Prevent removal of category folders
-	if mrf.isCategoryFolder(normalizedName) || (isDeleteGuardRoot(normalizedName, cfg) && mrf.metadataService.DirectoryExists(normalizedName) && !mrf.isUncategorizedRelease(normalizedName, cfg, limit)) {
+	if mrf.isCategoryFolder(normalizedName) || (isDeleteGuardRoot(normalizedName, cfg) && mrf.metadataService.DirectoryExists(normalizedName) && !mrf.isUncategorizedRelease(ctx, normalizedName, cfg, limit)) {
 		slog.WarnContext(ctx, "Ignored removal request for protected category folder", "path", normalizedName)
 		// Return true (success) but do nothing. This prevents Sonarr/Radarr/rclone
 		// from logging "directory not empty" or "permission denied" errors.

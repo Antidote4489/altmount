@@ -2203,6 +2203,21 @@ func (r *HealthRepository) HasImportHistoryForPath(ctx context.Context, virtualP
 	return true, nil
 }
 
+// IsImportedReleaseFolder reports whether import history records virtualPath as
+// an import's own folder and nothing below it. A category folder never
+// qualifies: its releases are recorded underneath it.
+func (r *HealthRepository) IsImportedReleaseFolder(ctx context.Context, virtualPath string) (bool, error) {
+	virtualPath = normalizeHealthPath(virtualPath)
+	query := `SELECT
+		(SELECT COUNT(*) FROM import_history WHERE virtual_path = ?),
+		(SELECT COUNT(*) FROM import_history WHERE virtual_path LIKE ? ESCAPE '\')`
+	var own, below int
+	if err := r.db.QueryRowContext(ctx, query, virtualPath, escapeLikePrefix(virtualPath)+"/%").Scan(&own, &below); err != nil {
+		return false, fmt.Errorf("failed to check import history for folder: %w", err)
+	}
+	return own > 0 && below == 0, nil
+}
+
 // UpdateFileMetadata updates the metadata column for a health record
 func (r *HealthRepository) UpdateFileMetadata(ctx context.Context, id int64, metadata []byte) error {
 	query := `

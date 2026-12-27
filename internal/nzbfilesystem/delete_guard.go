@@ -1,6 +1,8 @@
 package nzbfilesystem
 
 import (
+	"context"
+	"log/slog"
 	"os"
 	"path"
 	"strings"
@@ -50,14 +52,21 @@ func isDeleteGuardRoot(name string, cfg *config.Config) bool {
 }
 
 // isUncategorizedRelease reports whether a directory directly below complete_dir
-// is a release imported without a category rather than a category itself: it has
-// no subfolders, and no more files than the guard would let a walker delete.
-// ponytail: a release with subfolders still counts as a category until they are
-// removed; tell them apart via import history if that gets annoying.
-func (mrf *MetadataRemoteFile) isUncategorizedRelease(name string, cfg *config.Config, limit int) bool {
+// is a release imported without a category rather than a category itself. Import
+// history decides; without a record (e.g. history cleared) only a folder with no
+// subfolders and no more files than a walker could delete anyway qualifies.
+func (mrf *MetadataRemoteFile) isUncategorizedRelease(ctx context.Context, name string, cfg *config.Config, limit int) bool {
 	parent := strings.Trim(path.Dir("/"+strings.Trim(normalizePath(name), "/")), "/")
 	if parent != strings.Trim(normalizePath(cfg.SABnzbd.CompleteDir), "/") {
 		return false
+	}
+	if mrf.healthRepository != nil {
+		imported, err := mrf.healthRepository.IsImportedReleaseFolder(ctx, name)
+		if err != nil {
+			slog.WarnContext(ctx, "Failed to look up import history for removal", "path", name, "error", err)
+		} else if imported {
+			return true
+		}
 	}
 	dirs, files, err := mrf.metadataService.ListDirectoryAll(name)
 	return err == nil && len(dirs) == 0 && (limit < 0 || len(files) <= limit)

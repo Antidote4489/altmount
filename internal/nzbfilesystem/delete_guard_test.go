@@ -269,3 +269,28 @@ func TestRemoveFile_UncategorizedRelease(t *testing.T) {
 		})
 	}
 }
+
+// Import history identifies a release even when its layout looks like a category.
+func TestRemoveFile_UncategorizedReleaseFromHistory(t *testing.T) {
+	repo, db, ms := setupStreamHealthEnv(t)
+	_, err := db.Exec(`CREATE TABLE import_history (virtual_path TEXT);
+		INSERT INTO import_history VALUES ('complete/My_Release'), ('complete/MyXRelease/other'),
+			('complete/old-tv'), ('complete/old-tv/Show')`)
+	require.NoError(t, err)
+	cfg := config.DefaultConfig()
+	mrf := &MetadataRemoteFile{metadataService: ms, healthRepository: repo, configGetter: func() *config.Config { return cfg }}
+
+	for _, tc := range []struct {
+		dir     string
+		removed bool
+	}{
+		{"complete/My_Release", true},
+		{"complete/old-tv", false},  // other imports live below it
+		{"complete/unknown", false}, // never imported
+	} {
+		writeStreamMeta(t, ms, tc.dir+"/Subs/file.mkv")
+		_, err := mrf.RemoveFile(context.Background(), tc.dir)
+		require.NoError(t, err)
+		require.Equal(t, !tc.removed, ms.FileExists(tc.dir+"/Subs/file.mkv"), tc.dir)
+	}
+}
