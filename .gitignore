@@ -49,3 +49,6 @@ build-test-image.sh
 # CodeGraph
 /.codegraph/
 
+
+# direnv
+/.direnv/
