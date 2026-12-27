@@ -160,7 +160,7 @@ type UsenetFile struct {
 	ctx         context.Context
 	maxPrefetch int
 	size        int64
-	reader      io.ReadCloser
+	reader      *lifetimeReader
 	position    int64
 	closed      bool
 	ufs         *UsenetFileSystem
@@ -197,32 +197,9 @@ func (uf *UsenetFile) Read(p []byte) (n int, err error) {
 		return 0, fs.ErrClosed
 	}
 
-	// Create reader if not exists
-	if uf.reader == nil {
-		// Create timeout context for reader creation to prevent indefinite blocking
-		timeout := uf.readTimeout
-		if timeout <= 0 {
-			timeout = 5 * time.Minute
-		}
-		ctx, cancel := context.WithTimeout(uf.ctx, timeout)
-		defer cancel()
-
-		reader, err := uf.createUsenetReader(ctx, uf.position, uf.size-1)
-		if err != nil {
-			return 0, fmt.Errorf("failed to create usenet reader: %w", err)
-		}
-
-		uf.reader = reader
-	}
-
-	// Check context again before blocking read
-	select {
-	case <-uf.ctx.Done():
-		return 0, uf.ctx.Err()
-	default:
-	}
-
-	n, err = uf.reader.Read(p)
+	n, err = readWithTimeout(uf.ctx, &uf.reader, uf.readTimeout, p, func(ctx context.Context) (io.ReadCloser, error) {
+		return uf.createUsenetReader(ctx, uf.position, uf.size-1)
+	})
 	uf.position += int64(n)
 
 	return n, err
@@ -327,6 +304,55 @@ func (uf *UsenetFile) ReadAt(p []byte, off int64) (n int, err error) {
 	defer reader.Close()
 
 	return io.ReadFull(reader, p)
+}
+
+// lifetimeReader ends its context when closed. The context must outlive the read
+// that created the reader: later reads still fetch articles through it.
+type lifetimeReader struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (r *lifetimeReader) Close() error {
+	r.cancel()
+	return r.ReadCloser.Close()
+}
+
+// readWithTimeout reads from *reader, creating it first if needed, and gives up
+// after timeout.
+func readWithTimeout(parent context.Context, reader **lifetimeReader, timeout time.Duration, p []byte, create func(context.Context) (io.ReadCloser, error)) (int, error) {
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if *reader == nil {
+		ctx, cancel = context.WithCancel(parent)
+	} else {
+		cancel = (*reader).cancel
+	}
+	timer := time.AfterFunc(timeout, cancel)
+	if *reader == nil {
+		r, err := create(ctx)
+		if err != nil {
+			if !timer.Stop() && parent.Err() == nil {
+				err = context.DeadlineExceeded
+			}
+			cancel()
+			return 0, fmt.Errorf("failed to create usenet reader: %w", err)
+		}
+		*reader = &lifetimeReader{ReadCloser: r, cancel: cancel}
+	}
+	n, err := (*reader).Read(p)
+	if !timer.Stop() && parent.Err() == nil {
+		// The reader is dead; the next read starts a new one.
+		(*reader).Close()
+		*reader = nil
+		if err != nil && err != io.EOF {
+			err = fmt.Errorf("read timed out after %s: %w", timeout, context.DeadlineExceeded)
+		}
+	}
+	return n, err
 }
 
 // createUsenetReader creates a reader for the specified range. Reads that begin

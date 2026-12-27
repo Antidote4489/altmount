@@ -79,6 +79,8 @@ const BACKEND_NOT_SHAREABLE_KEYS = [
 	"unsupported_encryption",
 	"password_not_from_nzb",
 	"healed_by_local_patch",
+	"compressed_archive_member",
+	"partial_release",
 	"part_layout_unrecoverable",
 	"known_holes",
 	"patch_status_unknown",

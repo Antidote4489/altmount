@@ -17,6 +17,7 @@ import (
 	"github.com/kipsilabs/altmount/internal/api"
 	"github.com/kipsilabs/altmount/internal/arrs"
 	"github.com/kipsilabs/altmount/internal/auth"
+	"github.com/kipsilabs/altmount/internal/compressed"
 	"github.com/kipsilabs/altmount/internal/config"
 	"github.com/kipsilabs/altmount/internal/contentverify"
 	"github.com/kipsilabs/altmount/internal/database"
@@ -136,6 +137,8 @@ func initializeFilesystem(
 		streamTracker,
 		cacheSource,
 	)
+
+	metadataRemoteFile.SetUnpacker(compressed.Decode, filepath.Join(filepath.Dir(configGetter().Database.Path), "cache", "unpacked"))
 
 	// Serve PAR2-repaired article payloads on the hole read path, and queue
 	// repairs when playback hits missing articles.

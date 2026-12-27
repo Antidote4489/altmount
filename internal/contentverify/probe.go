@@ -58,6 +58,10 @@ type ProbeResult struct {
 // enough to identify every supported container signature.
 const probeReadSize = 512
 
+// unpackTimeoutFactor extends the timeout for compressed archive members, whose
+// first read fetches the whole file (up to 100 MB) instead of one article.
+const unpackTimeoutFactor = 10
+
 // Opener abstracts *nzbfilesystem.NzbFilesystem.OpenFile for testability.
 // nzbfilesystem.NzbFilesystem satisfies this interface structurally.
 type Opener interface {
@@ -80,8 +84,10 @@ func Probe(ctx context.Context, opener Opener, path string, timeout time.Duratio
 }
 
 func probeOnce(ctx context.Context, opener Opener, path string, timeout time.Duration) ProbeResult {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	timer := time.AfterFunc(timeout, cancel)
+	defer timer.Stop()
 	ctx = context.WithValue(ctx, utils.MaxPrefetchKey, 1)
 	// A probe is not a user stream: without this, metadata_remote_file.go
 	// falls through to registering a phantom "FUSE" active stream, polluting
@@ -98,6 +104,10 @@ func probeOnce(ctx context.Context, opener Opener, path string, timeout time.Dur
 		return classifyError(err)
 	}
 	defer f.Close() //nolint:errcheck // best-effort close on a read-only probe
+
+	if u, ok := f.(interface{ UnpacksOnRead() bool }); ok && u.UnpacksOnRead() {
+		timer.Reset(unpackTimeoutFactor * timeout) // fetches more than one article
+	}
 
 	buf := make([]byte, probeReadSize)
 	n, err := io.ReadFull(f, buf)

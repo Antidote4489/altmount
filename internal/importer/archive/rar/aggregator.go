@@ -151,6 +151,7 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 		skipped   bool // volume gap detected: analysis skipped entirely
 	}
 	groupResults := make([]groupResult, len(archiveGroups))
+	partial := archive.PartialImportFrom(ctx)
 	var wg sync.WaitGroup
 	for i, group := range archiveGroups {
 		// Skip groups with a detectable leading/interior volume gap before paying
@@ -158,7 +159,7 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 		// so the set is doomed. groupHasVolumeGap is conservative (no false
 		// positives on healthy sets), and a missing trailing volume still falls
 		// through to analysis + segment-integrity validation.
-		if groupHasVolumeGap(group) {
+		if !partial.IsActive() && groupHasVolumeGap(group) {
 			slog.WarnContext(ctx, "Skipping RAR archive group with missing volume(s)",
 				"first_file", group[0].Filename, "parts", len(group))
 			groupResults[i] = groupResult{firstName: group[0].Filename, skipped: true}
@@ -181,6 +182,9 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 	succeeded := 0
 	for _, r := range groupResults {
 		if r.skipped {
+			if partial.NoteIncomplete() {
+				return fmt.Errorf("RAR set of %q misses volumes: %w", r.firstName, ErrNoFilesProcessed)
+			}
 			continue
 		}
 		if r.err != nil {
@@ -189,6 +193,9 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 			}
 			slog.ErrorContext(ctx, "Skipping RAR archive group after failed analysis",
 				"error", r.err, "first_file", r.firstName)
+			if partial.NoteIncomplete() {
+				return r.err
+			}
 			groupErrs = append(groupErrs, r.err)
 			continue
 		}
@@ -205,8 +212,11 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 
 	// Zips and RAR sets inside the archive become their contents; runs first so
 	// an ISO inside them still reaches ISO expansion below.
-	rarContents = archive.ExpandNestedArchives(ctx, rarContents, poolManager, maxPrefetch, readTimeout, rarProcessor.ExtractNestedRars)
-	if err := ctx.Err(); err != nil {
+	rarContents, err := archive.ExpandNestedArchives(ctx, rarContents, poolManager, maxPrefetch, readTimeout, rarProcessor.ExtractNestedRars)
+	if err != nil {
+		return err
+	}
+	if rarContents, err = partial.Accept(ctx, rarContents); err != nil {
 		return err
 	}
 
@@ -221,7 +231,7 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 	if archiveProgressTracker != nil {
 		isoProgressTracker = archiveProgressTracker.Slice(0, 1).WithStage("Analyzing ISO")
 	}
-	rarContents, err := archive.ExpandISOContents(ctx, expandBlurayIso, rarContents, poolManager, maxPrefetch, readTimeout, analyzeTimeout, allowedFileExtensions, isoProgressTracker)
+	rarContents, err = archive.ExpandISOContents(ctx, expandBlurayIso, rarContents, poolManager, maxPrefetch, readTimeout, analyzeTimeout, allowedFileExtensions, isoProgressTracker)
 	if err != nil {
 		slog.WarnContext(ctx, "ISO expansion failed, proceeding without ISO contents", "error", err)
 	}
@@ -265,6 +275,7 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 
 	var filesToProcess []fileToProcess
 	preProcessedCount := 0 // healthy files already counted as processed
+	claimed := make(map[string]struct{})
 
 	for _, rarContent := range rarContents {
 		if rarContent.IsDirectory {
@@ -320,7 +331,7 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 			}
 			virtualFilePath = filepath.Join(subDir, baseFilename)
 		}
-		virtualFilePath = strings.ReplaceAll(virtualFilePath, string(filepath.Separator), "/")
+		virtualFilePath = archive.ClaimPath(claimed, strings.ReplaceAll(virtualFilePath, string(filepath.Separator), "/"))
 
 		if existingMeta, err := metadataService.ReadFileMetadata(virtualFilePath); err == nil && existingMeta != nil {
 			// Only the same file counts as already imported: a different size

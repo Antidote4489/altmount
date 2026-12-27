@@ -148,7 +148,7 @@ type DecryptingFile struct {
 	// creates. See UsenetFile.segmentStore.
 	segmentStore usenet.SegmentStore
 
-	reader   io.ReadCloser
+	reader   *lifetimeReader
 	position int64
 	closed   bool
 }
@@ -173,22 +173,9 @@ func (df *DecryptingFile) Read(p []byte) (int, error) {
 		return 0, fs.ErrClosed
 	}
 
-	if df.reader == nil {
-		timeout := df.readTimeout
-		if timeout <= 0 {
-			timeout = 5 * time.Minute
-		}
-		ctx, cancel := context.WithTimeout(df.ctx, timeout)
-		defer cancel()
-
-		reader, err := df.createReader(ctx, df.position)
-		if err != nil {
-			return 0, fmt.Errorf("failed to create reader: %w", err)
-		}
-		df.reader = reader
-	}
-
-	n, err := df.reader.Read(p)
+	n, err := readWithTimeout(df.ctx, &df.reader, df.readTimeout, p, func(ctx context.Context) (io.ReadCloser, error) {
+		return df.createReader(ctx, df.position)
+	})
 	df.position += int64(n)
 	return n, err
 }

@@ -32,7 +32,7 @@ const (
 )
 
 // resolveNestedNzb only probes small NZB-only or archive-only posts. Media imports keep
-// their existing streaming path, including the prohibition on compressed media.
+// their existing streaming path, including the limits on compressed files.
 func (proc *Processor) resolveNestedNzb(ctx context.Context, parsed *parser.ParsedNzb) ([]byte, error) {
 	var archives []parser.ParsedFile
 	var total int64

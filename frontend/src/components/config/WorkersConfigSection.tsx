@@ -320,6 +320,24 @@ export function ImportConfigSection({
 								<input
 									type="checkbox"
 									className="toggle toggle-primary toggle-sm mt-0.5 shrink-0"
+									checked={formData.allow_partial_archives ?? false}
+									disabled={isReadOnly}
+									onChange={(e) => handleInputChange("allow_partial_archives", e.target.checked)}
+								/>
+								<div className="min-w-0">
+									<span className="block break-words font-bold text-xs">Partial RAR Import</span>
+									<span className="mt-0.5 block break-words text-[11px] text-base-content/50 leading-snug">
+										When RAR volumes are missing, import the images, documents and music that are
+										still intact. Not used if the release may hold a video. PAR2 repair on import
+										goes first if it is enabled.
+									</span>
+								</div>
+							</label>
+
+							<label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-base-300/60 bg-base-100/40 p-4">
+								<input
+									type="checkbox"
+									className="toggle toggle-primary toggle-sm mt-0.5 shrink-0"
 									checked={formData.rename_to_nzb_name ?? true}
 									disabled={isReadOnly}
 									onChange={(e) => handleInputChange("rename_to_nzb_name", e.target.checked)}

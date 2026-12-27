@@ -168,6 +168,7 @@ type ImportAPIResponse struct {
 
 	WatchIntervalSeconds        *int  `json:"watch_interval_seconds,omitempty"`
 	AllowNestedRarExtraction    *bool `json:"allow_nested_rar_extraction,omitempty"`
+	AllowPartialArchives        *bool `json:"allow_partial_archives,omitempty"`
 	RenameToNzbName             *bool `json:"rename_to_nzb_name,omitempty"`
 	FilterSampleFiles           *bool `json:"filter_sample_files,omitempty"`
 	VerifyContent               *bool `json:"verify_content,omitempty"`
@@ -607,6 +608,7 @@ func ToImportAPIResponse(importConfig config.ImportConfig) ImportAPIResponse {
 
 		WatchIntervalSeconds:        importConfig.WatchIntervalSeconds,
 		AllowNestedRarExtraction:    importConfig.AllowNestedRarExtraction,
+		AllowPartialArchives:        importConfig.AllowPartialArchives,
 		RenameToNzbName:             importConfig.RenameToNzbName,
 		FilterSampleFiles:           importConfig.FilterSampleFiles,
 		VerifyContent:               importConfig.VerifyContent,

@@ -352,6 +352,12 @@ func (c *Config) GetImportFailFastOnMissingArticles() bool {
 	return c.Import.FailFastOnMissingArticles != nil && *c.Import.FailFastOnMissingArticles
 }
 
+// GetImportAllowPartialArchives reports whether the intact files of a RAR set with
+// missing volumes are imported (default false).
+func (c *Config) GetImportAllowPartialArchives() bool {
+	return c.Import.AllowPartialArchives != nil && *c.Import.AllowPartialArchives
+}
+
 // GetHealthVerifyContent returns whether health checks should probe media
 // files for a valid container signature.
 func (c *Config) GetHealthVerifyContent() bool {

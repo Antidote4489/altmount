@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"path"
@@ -13,19 +14,22 @@ import (
 	"time"
 
 	"github.com/kipsilabs/altmount/internal/importer/filesystem"
+	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 	"github.com/kipsilabs/altmount/internal/pool"
 )
 
 // MaxNestingDepth caps how many archives inside archives are unpacked.
 const MaxNestingDepth = 5
 
-// ZipEntry is a stored (uncompressed, unencrypted) zip member. Offset is the
-// absolute position of its data within the outermost zip, so callers can map
-// it straight onto that zip's segments.
+// ZipEntry is a stored or small deflated zip member. Offset is the absolute
+// position of its data within the outermost zip, so callers can map it straight
+// onto that zip's segments.
 type ZipEntry struct {
-	Name   string // cleaned relative path inside the zip
-	Offset int64
-	Size   int64
+	Name        string // cleaned relative path inside the zip
+	Offset      int64
+	Size        int64
+	PackedSize  int64
+	Compression *metapb.Compression // nil for stored members
 }
 
 // IsZipName reports whether name has a .zip extension.
@@ -33,15 +37,16 @@ func IsZipName(name string) bool {
 	return strings.EqualFold(filepath.Ext(name), ".zip")
 }
 
-// ZipStoredEntries lists the stored members of the zip in ra. Stored members
+// ListZipEntries lists the usable members of the zip in ra. Stored members
 // that are zips themselves are listed recursively (up to MaxNestingDepth); one
 // that fails to parse is returned as a plain entry. skipped counts members
-// that cannot be streamed (compressed or encrypted).
-func ZipStoredEntries(ctx context.Context, ra io.ReaderAt, size int64) (entries []ZipEntry, skipped int, err error) {
-	return zipStoredEntries(ctx, ra, size, 0, "", 0)
+// that are encrypted, or compressed and not fit for unpacking on open; if one of
+// those is media or an archive, the zip as a whole is rejected.
+func ListZipEntries(ctx context.Context, ra io.ReaderAt, size int64) (entries []ZipEntry, skipped int, err error) {
+	return listZipEntries(ctx, ra, size, 0, "", 0)
 }
 
-func zipStoredEntries(ctx context.Context, ra io.ReaderAt, size, base int64, dir string, depth int) ([]ZipEntry, int, error) {
+func listZipEntries(ctx context.Context, ra io.ReaderAt, size, base int64, dir string, depth int) ([]ZipEntry, int, error) {
 	zr, err := zip.NewReader(ra, size)
 	if err != nil {
 		return nil, 0, err
@@ -55,7 +60,16 @@ func zipStoredEntries(ctx context.Context, ra io.ReaderAt, size, base int64, dir
 		if f.FileInfo().IsDir() {
 			continue
 		}
-		if f.Method != zip.Store || f.Flags&0x1 != 0 || f.CompressedSize64 != f.UncompressedSize64 {
+		size, packed := int64(f.UncompressedSize64), int64(f.CompressedSize64)
+		var comp *metapb.Compression
+		if f.Method == zip.Deflate && CanUnpackOnOpen(f.Name, packed, size) {
+			comp = &metapb.Compression{PackedSize: packed, Crc32: f.CRC32}
+		}
+		if f.Flags&0x1 != 0 || (comp == nil && (f.Method != zip.Store || packed != size)) {
+			// Leaving out the payload would import a zip as just its cover image.
+			if IsStreamableOrMediaFile(f.Name) || IsZipName(f.Name) {
+				return nil, skipped, fmt.Errorf("zip entry %q is encrypted, or compressed and cannot be unpacked", f.Name)
+			}
 			skipped++
 			continue
 		}
@@ -65,12 +79,14 @@ func zipStoredEntries(ctx context.Context, ra io.ReaderAt, size, base int64, dir
 		}
 		e := ZipEntry{
 			// Rooted Clean drops any "../" so names never escape the archive.
-			Name:   path.Join(dir, strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(f.Name, `\`, "/")), "/")),
-			Offset: base + off,
-			Size:   int64(f.UncompressedSize64),
+			Name:        path.Join(dir, strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(f.Name, `\`, "/")), "/")),
+			Offset:      base + off,
+			Size:        size,
+			PackedSize:  packed,
+			Compression: comp,
 		}
-		if depth+1 < MaxNestingDepth && IsZipName(e.Name) {
-			nested, n, err := zipStoredEntries(ctx, io.NewSectionReader(ra, off, e.Size), e.Size, e.Offset, path.Dir(e.Name), depth+1)
+		if comp == nil && depth+1 < MaxNestingDepth && IsZipName(e.Name) {
+			nested, n, err := listZipEntries(ctx, io.NewSectionReader(ra, off, e.Size), e.Size, e.Offset, path.Dir(e.Name), depth+1)
 			skipped += n
 			if err == nil && len(nested) > 0 {
 				out = append(out, nested...)
@@ -89,10 +105,12 @@ type ExtractRarsFunc func(ctx context.Context, contents []Content) (extracted, r
 // ExpandNestedArchives unpacks stored zips and RAR sets among the members of an
 // archive (RAR/7z), then whatever those contain, up to MaxNestingDepth rounds. The
 // zips of a round are unpacked together before looking for RAR sets, since old
-// scene releases ship one RAR volume per zip. Anything unreadable is kept as-is.
-func ExpandNestedArchives(ctx context.Context, contents []Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration, extractRars ExtractRarsFunc) []Content {
+// scene releases ship one RAR volume per zip. Anything unreadable is kept as-is,
+// except that a RAR set returned with Content.Err fails the import.
+func ExpandNestedArchives(ctx context.Context, contents []Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration, extractRars ExtractRarsFunc) ([]Content, error) {
 	var done []Content
-	for range MaxNestingDepth {
+	for round := range MaxNestingDepth {
+		ctx := withDepth(ctx, 2+round)
 		var members []Content
 		for _, c := range contents {
 			if c.IsDirectory || !IsZipName(c.Filename) {
@@ -106,18 +124,26 @@ func ExpandNestedArchives(ctx context.Context, contents []Content, poolManager p
 				continue
 			}
 			if skipped > 0 {
-				slog.WarnContext(ctx, "Skipped compressed or encrypted zip entries", "file", c.Filename, "skipped_entries", skipped)
+				slog.WarnContext(ctx, "Skipped unsupported zip entries", "file", c.Filename, "skipped_entries", skipped)
 			}
 			members = append(members, expanded...)
 		}
 		extracted, rest := extractRars(ctx, members)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		for _, c := range rest {
+			if c.Err != nil {
+				return nil, c.Err
+			}
+		}
 		done = append(done, rest...)
 		contents = extracted
 		if len(contents) == 0 {
 			break
 		}
 	}
-	return append(done, contents...)
+	return append(done, contents...), nil
 }
 
 func expandZipContent(ctx context.Context, c Content, poolManager pool.Manager, maxPrefetch int, readTimeout time.Duration) ([]Content, int, error) {
@@ -133,7 +159,7 @@ func expandZipContent(ctx context.Context, c Content, poolManager pool.Manager, 
 	if !ok {
 		return nil, 0, errors.New("zip source does not support seeking")
 	}
-	entries, skipped, err := ZipStoredEntries(ctx, &seekReaderAt{rs: rs}, c.Size)
+	entries, skipped, err := ListZipEntries(ctx, &seekReaderAt{rs: rs}, c.Size)
 	if err != nil {
 		return nil, skipped, err
 	}
@@ -149,21 +175,22 @@ func ZipEntriesToContents(c Content, entries []ZipEntry) ([]Content, error) {
 			InternalPath: path.Join(path.Dir(strings.ReplaceAll(c.InternalPath, `\`, "/")), e.Name),
 			Filename:     path.Base(e.Name),
 			Size:         e.Size,
-			PackedSize:   e.Size,
+			PackedSize:   e.PackedSize,
+			Compression:  e.Compression,
 			NzbdavID:     c.NzbdavID,
 		}
 		if sources := EncryptedSources(c); len(sources) > 0 {
-			nested, err := SliceNestedSources(sources, e.Offset, e.Size)
+			nested, err := SliceNestedSources(sources, e.Offset, e.PackedSize)
 			if err != nil {
 				return nil, err
 			}
 			nc.NestedSources = nested
 		} else {
-			segs, covered, err := SliceSegmentsForRange(c.Segments, e.Offset, e.Size)
+			segs, covered, err := SliceSegmentsForRange(c.Segments, e.Offset, e.PackedSize)
 			if err != nil {
 				return nil, err
 			}
-			if covered != e.Size {
+			if covered != e.PackedSize {
 				return nil, errors.New("zip entry " + e.Name + " is not fully covered by segments")
 			}
 			nc.Segments = segs

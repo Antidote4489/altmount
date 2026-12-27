@@ -54,7 +54,7 @@ func ProcessSingleFile(
 	// Validate segments (local structural checks only; network reachability was confirmed at import start)
 	if err := validation.ValidateSegmentsForFile(
 		file.Filename,
-		file.Size,
+		file.StoredSize(),
 		file.Segments,
 		file.Encryption,
 	); err != nil {
@@ -87,6 +87,7 @@ func ProcessSingleFile(
 		file.NzbdavID,
 	)
 
+	fileMeta.Compression = file.Compression
 	fileMeta.OriginalFilename = filepath.Base(file.OriginalFilename)
 	if file.OriginalFilename == "" {
 		fileMeta.OriginalFilename = filepath.Base(file.Filename)

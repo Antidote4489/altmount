@@ -4280,6 +4280,8 @@ components:
       properties:
         allow_nested_rar_extraction:
           type: boolean
+        allow_partial_archives:
+          type: boolean
         allowed_file_extensions:
           items:
             type: string
@@ -5647,6 +5649,8 @@ components:
     config.ImportConfig:
       properties:
         allow_nested_rar_extraction:
+          type: boolean
+        allow_partial_archives:
           type: boolean
         allowed_file_extensions:
           items:

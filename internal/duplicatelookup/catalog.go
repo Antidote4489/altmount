@@ -70,7 +70,7 @@ func (c *Catalog) inspect(ctx context.Context, path string) (*candidate, error) 
 	if m == nil {
 		return nil, nil
 	}
-	if m.StoreRef == "" || m.Status != pb.FileStatus_FILE_STATUS_HEALTHY || m.Encryption != pb.Encryption_NONE || m.Password != "" || m.Salt != "" || len(m.AesKey) > 0 || len(m.AesIv) > 0 || len(m.NestedSources) > 0 || len(m.SharedOuterSources) > 0 || len(m.ClipBoundaries) > 0 || len(m.KnownHoles) > 0 {
+	if m.StoreRef == "" || m.Status != pb.FileStatus_FILE_STATUS_HEALTHY || m.Encryption != pb.Encryption_NONE || m.Password != "" || m.Salt != "" || len(m.AesKey) > 0 || len(m.AesIv) > 0 || len(m.NestedSources) > 0 || len(m.SharedOuterSources) > 0 || len(m.ClipBoundaries) > 0 || len(m.KnownHoles) > 0 || m.Compression != nil {
 		return nil, nil
 	}
 	// Archive members typically contain a partial first or last segment. Reject

@@ -287,7 +287,11 @@ func (hc *HealthChecker) prepareCheck(ctx context.Context, filePath string, opts
 		releaseDate:   fileMeta.ReleaseDate,
 		hasNestedOrRemuxedSources: len(fileMeta.NestedSources) > 0 ||
 			len(fileMeta.SharedOuterSources) > 0 ||
-			len(fileMeta.ClipBoundaries) > 0,
+			len(fileMeta.ClipBoundaries) > 0 ||
+			fileMeta.Compression != nil,
+	}
+	if fileMeta.Compression != nil {
+		input.fileSize = fileMeta.Compression.PackedSize // what the segments cover
 	}
 	fileMeta = nil //nolint:ineffassign // explicit drop so the proto can be collected
 

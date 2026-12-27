@@ -79,6 +79,14 @@ func (p *ParsedNzb) SetPassword(password string) {
 	p.password = password
 }
 
+// StoredSize is the number of bytes f.Segments cover (before encryption overhead).
+func (f ParsedFile) StoredSize() int64 {
+	if f.Compression != nil {
+		return f.Compression.PackedSize
+	}
+	return f.Size
+}
+
 // ParsedFile represents a file extracted from the NZB
 type ParsedFile struct {
 	Subject          string
@@ -99,6 +107,10 @@ type ParsedFile struct {
 	NzbdavID         string            // Original ID from nzbdav (for backward compatibility)
 	AesKey           []byte            // AES encryption key (for nzbdav compatibility)
 	AesIv            []byte            // AES initialization vector (for nzbdav compatibility)
+
+	// Compression is set when Segments hold the packed bytes of a small compressed
+	// zip member; Size is then the unpacked size.
+	Compression *metapb.Compression
 
 	// FirstSegmentBytes holds the decoded leading bytes (≤16KB) of this file's first
 	// segment, captured when the parser fetched it during first-segment analysis. It

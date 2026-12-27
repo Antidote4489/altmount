@@ -208,7 +208,7 @@ func (h *StreamHandler) serveFile(w http.ResponseWriter, r *http.Request) {
 
 		var streamID string
 		// Try to get stream ID from the file itself (created during OpenFile)
-		if mvf, ok := file.(*nzbfilesystem.MetadataVirtualFile); ok {
+		if mvf, ok := file.(interface{ GetStreamID() string }); ok {
 			streamID = mvf.GetStreamID()
 		}
 

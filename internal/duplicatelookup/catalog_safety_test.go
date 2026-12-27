@@ -65,6 +65,7 @@ func TestCatalogRejectsUnsafeMetadata(t *testing.T) {
 		{"encrypted", func(m *pb.FileMetadata) { m.Encryption = pb.Encryption_AES }},
 		{"password", func(m *pb.FileMetadata) { m.Password = "secret" }},
 		{"nested", func(m *pb.FileMetadata) { m.NestedSources = []*pb.NestedSegmentSource{{}} }},
+		{"compressed", func(m *pb.FileMetadata) { m.Compression = &pb.Compression{PackedSize: 3} }},
 		{"transformed", func(m *pb.FileMetadata) { m.ClipBoundaries = []*pb.ClipBoundary{{ByteLen: 3}} }},
 		{"known holes", func(m *pb.FileMetadata) { m.KnownHoles = []*pb.HoleRun{{Count: 1}} }},
 		{"archive slice", func(m *pb.FileMetadata) {

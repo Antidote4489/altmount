@@ -76,6 +76,14 @@ message HoleRun {
   int64 recorded_at = 3;    // unix seconds when the miss was confirmed; 0 = legacy, treated as expired
 }
 
+// Compression describes a small file stored compressed in its archive. The segment
+// data / nested sources then hold the packed bytes, which are unpacked on open.
+message Compression {
+  int64 packed_size = 1;  // bytes covered by segment_data / nested_sources
+  bytes rar_header = 2;   // RAR signature + headers to put in front of the packed bytes; empty = raw deflate
+  fixed32 crc32 = 3;      // checksum of the unpacked file (deflate only; RAR headers carry their own)
+}
+
 // FileMetadata represents a single virtual file in the filesystem
 // The filename comes from the actual metadata filename on disk
 message FileMetadata {
@@ -118,6 +126,8 @@ message FileMetadata {
   repeated SegmentRun segment_runs = 20; // compact run encoding; preferred over segment_refs when present
   repeated HoleRun known_holes = 21;    // segments confirmed missing on all providers (zero-filled during playback)
   string original_filename = 23; // Original posted filename before virtual path disambiguation.
+  Compression compression = 24;  // set when the archive member is compressed; file_size is the unpacked size
+  bool partial_release = 25;     // damaged files of the release were left out at import
   string hole_provider_fingerprint = 22; // provider set known_holes were confirmed against; records under another set are re-probed
 }
 

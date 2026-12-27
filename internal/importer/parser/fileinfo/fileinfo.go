@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kipsilabs/altmount/internal/importer/parser/par2"
+	"github.com/kipsilabs/altmount/internal/importer/rarname"
 	"github.com/kipsilabs/altmount/internal/importer/utils/nzbtrim"
 )
 
@@ -16,8 +17,8 @@ var (
 	obfHexPattern     = regexp.MustCompile(`[a-f0-9]{30}`)
 	obfAbcXyzPattern  = regexp.MustCompile(`^abc\.xyz`)
 
-	// Multi-volume archive suffixes are never obfuscated: .partNN.rar, .rNN, .NNN
-	archiveVolumePattern = regexp.MustCompile(`(?i)(?:\.part\d+\.rar|\.r\d{2,3}|\.\d{2,3})$`)
+	// Multi-volume archive suffixes are never obfuscated: .partNN.rar, .rNN to .zNN, .NNN
+	archiveVolumePattern = regexp.MustCompile(`(?i)(?:\.part\d+\.rar|\.r\d{2,3}|\.[r-z]\d{2}|\.\d{2,3})$`)
 )
 
 // GetFileInfos extracts file information from NZB files with first segment data
@@ -30,13 +31,36 @@ func GetFileInfos(
 	// Strip .nzb extension for use as last-resort filename stem
 	nzbStem := nzbtrim.TrimNzbExtension(nzbFilename)
 
+	setSizes := make(map[string]int)
+	for _, file := range files {
+		if key, ok := fileSetKey(file.NzbFile.Filename); ok {
+			setSizes[key]++
+		}
+	}
+
 	fileInfos := make([]*FileInfo, 0, len(files))
 	for _, file := range files {
-		info := getFileInfo(file, par2Descriptors, nzbStem)
+		// Renaming only the .rar of a short-named set (aa01.rar, aa01.r00, …) to
+		// the stem would separate it from its other volumes, and renaming several
+		// zips would give them all the same name.
+		stem := nzbStem
+		if key, ok := fileSetKey(file.NzbFile.Filename); ok && setSizes[key] > 1 {
+			stem = ""
+		}
+		info := getFileInfo(file, par2Descriptors, stem)
 		fileInfos = append(fileInfos, info)
 	}
 
 	return fileInfos
+}
+
+// fileSetKey groups files that belong together: the volumes of one archive set,
+// and all zips of a post.
+func fileSetKey(filename string) (string, bool) {
+	if strings.EqualFold(filepath.Ext(filename), ".zip") {
+		return "*.zip", true
+	}
+	return rarname.SetKey(filename)
 }
 
 // getFileInfo extracts information for a single file

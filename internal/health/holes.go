@@ -178,7 +178,8 @@ func classificationInput(filePath string, fileMeta *metapb.FileMetadata) (health
 		knownHoles:    fileMeta.KnownHoles,
 		hasNestedOrRemuxedSources: len(fileMeta.NestedSources) > 0 ||
 			len(fileMeta.SharedOuterSources) > 0 ||
-			len(fileMeta.ClipBoundaries) > 0,
+			len(fileMeta.ClipBoundaries) > 0 ||
+			fileMeta.Compression != nil,
 	}
 	if !holes.EligibleFile(filePath) ||
 		input.encryption != metapb.Encryption_NONE ||

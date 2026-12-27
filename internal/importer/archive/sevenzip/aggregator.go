@@ -147,8 +147,11 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 
 	// Zips and RAR sets inside the archive become their contents; runs first so
 	// an ISO inside them still reaches ISO expansion below.
-	sevenZipContents = archive.ExpandNestedArchives(ctx, sevenZipContents, poolManager, maxPrefetch, readTimeout, sevenZipProcessor.ExtractNestedRars)
-	if err := ctx.Err(); err != nil {
+	sevenZipContents, err = archive.ExpandNestedArchives(ctx, sevenZipContents, poolManager, maxPrefetch, readTimeout, sevenZipProcessor.ExtractNestedRars)
+	if err != nil {
+		return err
+	}
+	if sevenZipContents, err = archive.PartialImportFrom(ctx).Accept(ctx, sevenZipContents); err != nil {
 		return err
 	}
 
@@ -206,6 +209,7 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 
 	var filesToProcess []fileToProcess
 	preProcessedCount := 0 // healthy files already counted as processed
+	claimed := make(map[string]struct{})
 
 	for _, sevenZipContent := range sevenZipContents {
 		if sevenZipContent.IsDirectory {
@@ -251,7 +255,7 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 			}
 			virtualFilePath = filepath.Join(subDir, baseFilename)
 		}
-		virtualFilePath = strings.ReplaceAll(virtualFilePath, string(filepath.Separator), "/")
+		virtualFilePath = archive.ClaimPath(claimed, strings.ReplaceAll(virtualFilePath, string(filepath.Separator), "/"))
 
 		if existingMeta, err := metadataService.ReadFileMetadata(virtualFilePath); err == nil && existingMeta != nil {
 			// Only the same file counts as already imported; a different size means
@@ -313,6 +317,9 @@ func ProcessArchive(ctx context.Context, opts ProcessArchiveOptions) error {
 					}
 				} else {
 					validationSize = item.content.Size
+					if item.content.Compression != nil {
+						validationSize = item.content.Compression.PackedSize
+					}
 					if len(item.content.AesKey) > 0 {
 						const aesBlockSize = 16
 						if validationSize%aesBlockSize != 0 {

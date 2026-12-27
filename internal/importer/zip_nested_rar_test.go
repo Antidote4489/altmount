@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"hash/crc32"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/kipsilabs/altmount/internal/importer/archive"
@@ -173,7 +174,9 @@ func TestExpandNestedArchives_EncryptedParent(t *testing.T) {
 				})
 			}
 
-			got := archive.ExpandNestedArchives(context.Background(), contents, env.proc.poolManager, 1, 0, env.proc.rarProcessor.ExtractNestedRars)
+			got, err := archive.ExpandNestedArchives(context.Background(), contents, env.proc.poolManager, 1, 0, env.proc.rarProcessor.ExtractNestedRars)
+			require.NoError(t, err)
+			got = slices.DeleteFunc(got, func(c archive.Content) bool { return c.Filename == "file_id.diz" })
 			require.Len(t, got, 1)
 			require.EqualValues(t, loadManifest(t, "rar_multi")[0].Size, got[0].Size)
 

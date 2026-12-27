@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/javi11/rardecode/v2"
 	"github.com/kipsilabs/altmount/internal/importer/parser"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
-	"github.com/javi11/rardecode/v2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -58,7 +58,7 @@ func TestConvertAggregatedFilesToRarContentSinglePart(t *testing.T) {
 	rarFiles := []parser.ParsedFile{{Filename: "vol1.rar", Segments: []*metapb.SegmentData{seg("s1", 100)}}}
 	ag := []rardecode.ArchiveFileInfo{{Name: "file.bin", TotalUnpackedSize: 100, TotalPackedSize: 60, Parts: []rardecode.FilePartInfo{{Path: "vol1.rar", DataOffset: 10, PackedSize: 60}}}}
 
-	out, err := rp.convertAggregatedFilesToRarContent(context.Background(), ag, rarFiles)
+	out, err := rp.convertAggregatedFilesToRarContent(context.Background(), nil, ag, rarFiles, nil)
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	require.Equal(t, int64(100), out[0].Size, "Size should be TotalUnpackedSize")
@@ -85,7 +85,7 @@ func TestConvertAggregatedFilesToRarContentMultiPart(t *testing.T) {
 		},
 	}}
 
-	out, err := rp.convertAggregatedFilesToRarContent(context.Background(), ag, rarFiles)
+	out, err := rp.convertAggregatedFilesToRarContent(context.Background(), nil, ag, rarFiles, nil)
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	got := out[0]
@@ -137,7 +137,7 @@ func TestConvertAggregatedFilesWidthMismatch(t *testing.T) {
 		},
 	}}
 
-	out, err := rp.convertAggregatedFilesToRarContent(context.Background(), ag, rarFiles)
+	out, err := rp.convertAggregatedFilesToRarContent(context.Background(), nil, ag, rarFiles, nil)
 	require.NoError(t, err)
 	require.Len(t, out, 1)
 	// All three parts must map despite the width mismatch — segment ids prove it.
@@ -316,7 +316,7 @@ func TestCheckForCompressedFiles(t *testing.T) {
 			CompressionMethod: "rar5.0",
 		},
 	}
-	err := rp.checkForCompressedFiles(filesWithStoredVideo)
+	err := rp.checkForCompressedFiles(filesWithStoredVideo, nil)
 	require.NoError(t, err, "stored video with compressed .nfo sidecar should be allowed")
 
 	// Case 2: Video file is compressed -> MUST FAIL with error
@@ -329,7 +329,7 @@ func TestCheckForCompressedFiles(t *testing.T) {
 			CompressionMethod: "rar5.0",
 		},
 	}
-	err = rp.checkForCompressedFiles(filesWithCompressedVideo)
+	err = rp.checkForCompressedFiles(filesWithCompressedVideo, nil)
 	require.Error(t, err, "compressed video file must be rejected")
-	require.Contains(t, err.Error(), "compressed media files are not supported")
+	require.Contains(t, err.Error(), "compressed file cannot be unpacked")
 }

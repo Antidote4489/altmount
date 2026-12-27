@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
+	"github.com/kipsilabs/altmount/internal/compressed"
 	"github.com/kipsilabs/altmount/internal/importer/filesystem"
+	"github.com/kipsilabs/altmount/internal/importer/parser/fileinfo"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 )
 
@@ -68,6 +71,13 @@ type Content struct {
 	// time a TS filter adds each clip's Delta90k to the timestamps inside
 	// its byte range to build one continuous timeline.
 	ClipBoundaries []ClipBoundary `json:"clip_boundaries,omitempty"`
+	// Compression is set for small compressed members that are unpacked on open.
+	// Segments / NestedSources then cover the PackedSize packed bytes.
+	Compression *metapb.Compression `json:"-"`
+	// PartialRelease is set if damaged files of the release were left out.
+	PartialRelease bool `json:"-"`
+	// Err is set on an archive that could not be unpacked and must fail the import.
+	Err error `json:"-"`
 	// FirstSegmentBytes holds the warm yEnc-decoded bytes of the first segment
 	// captured during NZB parsing, allowing instant header analysis without wire calls.
 	FirstSegmentBytes []byte `json:"-"`
@@ -80,6 +90,57 @@ type Content struct {
 type ClipBoundary struct {
 	ByteLen  int64 `json:"byte_len"`
 	Delta90k int64 `json:"delta_90k"`
+}
+
+// maxCompressedVideo is lower than the limit for other files, as playback would
+// have to wait for the whole video to be unpacked.
+const maxCompressedVideo = 100 << 20
+
+// UnpackLimits says in an error which compressed files are supported.
+var UnpackLimits = fmt.Sprintf("only unencrypted, non-solid files up to %d MB (videos: %d MB) are unpacked",
+	compressed.MaxFileSize>>20, maxCompressedVideo>>20)
+
+// CanUnpackOnOpen reports whether a compressed archive member may be unpacked
+// when it is opened. Files the importer has to look into itself (archives, disc
+// images, PAR2) need random access and stay unsupported.
+func CanUnpackOnOpen(name string, packedSize, size int64) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".iso", ".par2", ".zip":
+		return false
+	}
+	limit := int64(compressed.MaxFileSize)
+	if fileinfo.IsVideoFile(name) {
+		limit = maxCompressedVideo
+	}
+	return packedSize > 0 && packedSize <= limit && size > 0 && size <= limit &&
+		!fileinfo.IsRarFile(name) && !fileinfo.Is7zFile(name)
+}
+
+// IsStreamableOrMediaFile reports whether a file is the payload of a release (media,
+// disc image or a further archive) rather than a sidecar that can be left out.
+func IsStreamableOrMediaFile(filename string) bool {
+	if fileinfo.IsVideoFile(filename) || fileinfo.IsRarFile(filename) || fileinfo.Is7zFile(filename) {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".iso", ".flac", ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".m4b":
+		return true
+	}
+	return false
+}
+
+// ClaimPath returns path, or path with a _1, _2, … suffix if another member of the
+// same import already has it (sibling zips often hold equally named files).
+func ClaimPath(claimed map[string]struct{}, path string) string {
+	ext := filepath.Ext(path)
+	stem := strings.TrimSuffix(path, ext)
+	for i := 1; ; i++ {
+		if _, taken := claimed[path]; !taken {
+			claimed[path] = struct{}{}
+			return path
+		}
+		path = fmt.Sprintf("%s_%d%s", stem, i, ext)
+	}
 }
 
 // GetContentSegments returns all segments for a Content,
@@ -123,8 +184,7 @@ func ValidateSegmentIntegrity(ctx context.Context, content Content) error {
 		// declared unpacked Size, so comparing against Size would raise a false shortfall.
 		// The stored-archive case where PackedSize is itself unreliable (truncated volume
 		// following collapses it to match the partial segments) is caught by the RAR-specific
-		// Size-vs-coverage guard in the rar package, which is safe there because RAR rejects
-		// compressed files.
+		// coverage guard in the rar package, which knows which files are compressed.
 		var totalCovered int64
 		for _, seg := range content.Segments {
 			totalCovered += (seg.EndOffset - seg.StartOffset + 1)

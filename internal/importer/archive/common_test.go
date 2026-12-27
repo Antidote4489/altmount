@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/kipsilabs/altmount/internal/compressed"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 )
 
@@ -54,5 +55,30 @@ func TestValidateSegmentIntegrityUsesPackedSize(t *testing.T) {
 				t.Fatalf("expected nil, got %v", err)
 			}
 		})
+	}
+}
+
+func TestCanUnpackOnOpen(t *testing.T) {
+	const limit = compressed.MaxFileSize
+	for _, tc := range []struct {
+		name         string
+		packed, size int64
+		want         bool
+	}{
+		{"page.jpg", 10, 20, true},
+		{"page.jpg", limit, limit, true},
+		{"page.jpg", 10, limit + 1, false},
+		{"page.jpg", limit + 1, 20, false},
+		{"sample.mkv", 100 << 20, 100 << 20, true},
+		{"movie.mkv", 10, 100<<20 + 1, false},
+		{"empty.jpg", 0, 0, false},
+		{"disc.ISO", 10, 20, false},
+		{"inner.zip", 10, 20, false},
+		{"inner.r05", 10, 20, false},
+		{"inner.7z", 10, 20, false},
+	} {
+		if got := CanUnpackOnOpen(tc.name, tc.packed, tc.size); got != tc.want {
+			t.Errorf("CanUnpackOnOpen(%q, %d, %d) = %v", tc.name, tc.packed, tc.size, got)
+		}
 	}
 }

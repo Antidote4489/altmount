@@ -27,11 +27,12 @@ type holeMetaSnapshot struct {
 }
 
 // holeEligible reports whether this file's missing segments may be
-// zero-filled: plain (unencrypted, non-nested, non-remuxed) video only.
+// zero-filled: plain (uncompressed, unencrypted, non-nested, non-remuxed) video only.
 // Padding anything else would silently corrupt copies/imports served
 // through the mount.
 func (mvf *MetadataVirtualFile) holeEligible() bool {
 	return holes.EligibleFile(mvf.name) &&
+		!mvf.meta.Packed &&
 		mvf.meta.Encryption == metapb.Encryption_NONE &&
 		len(mvf.meta.NestedSources) == 0 &&
 		len(mvf.meta.ClipBoundaries) == 0

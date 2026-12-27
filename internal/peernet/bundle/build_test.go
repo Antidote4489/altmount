@@ -83,6 +83,7 @@ func TestFromLocalNotShareable(t *testing.T) {
 				}
 			}
 		}, ReasonPasswordNotNZB},
+		{"compressed member", func(in *ReleaseInput) { in.Files[0].Meta.Compression = &metapb.Compression{PackedSize: 1} }, ReasonCompressed},
 		{"healed by local par2 patches", func(in *ReleaseInput) { in.Files[0].PatchedLocally = true }, ReasonLocalPatch},
 	}
 	for _, tc := range tests {

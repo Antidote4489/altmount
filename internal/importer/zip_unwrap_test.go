@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -68,6 +69,7 @@ func TestUnwrapZipFiles(t *testing.T) {
 		zipEntry{"aa0202.rar", rarVol, zip.Store},
 		zipEntry{"Gagball.nfo", []byte("nfo text nfo text nfo text"), zip.Deflate},
 		zipEntry{"inner.zip", inner, zip.Store},
+		zipEntry{"deflated.par2", rarVol, zip.Deflate}, // needs random access: skipped
 	)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "aa020201.zip"), outer, 0600); err != nil {
@@ -78,15 +80,18 @@ func TestUnwrapZipFiles(t *testing.T) {
 		{Filename: "aa0202.par2", IsPar2Archive: true},
 	}
 
-	got, err := unwrapZipFiles(context.Background(), os.DirFS(dir), files)
+	got, err := unwrapZipFiles(context.Background(), func(f parser.ParsedFile) (fs.File, error) { return os.DirFS(dir).Open(f.Filename) }, files)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string][]byte{"aa0202.rar": rarVol, "aa0202.r00": r00}
-	if len(got) != 3 {
-		t.Fatalf("got %d files, want 3 (rar, nested r00, par2)", len(got))
+	if len(got) != 4 {
+		t.Fatalf("got %d files, want 4 (rar, nfo, nested r00, par2)", len(got))
 	}
-	for _, f := range got[:2] {
+	if nfo := got[1]; nfo.Filename != "Gagball.nfo" || nfo.Compression == nil || nfo.Size != 26 || nfo.StoredSize() == nfo.Size {
+		t.Fatalf("deflated entry not mapped for unpacking on open: %+v", nfo)
+	}
+	for _, f := range []parser.ParsedFile{got[0], got[2]} {
 		data, ok := want[f.Filename]
 		if !ok {
 			t.Fatalf("unexpected entry %q", f.Filename)
@@ -98,8 +103,8 @@ func TestUnwrapZipFiles(t *testing.T) {
 			t.Fatalf("%s: sliced segments do not yield entry bytes", f.Filename)
 		}
 	}
-	if got[2].Filename != "aa0202.par2" {
-		t.Fatalf("non-zip file not passed through: %q", got[2].Filename)
+	if got[3].Filename != "aa0202.par2" {
+		t.Fatalf("non-zip file not passed through: %q", got[3].Filename)
 	}
 
 	p := parser.NewParser(nil, nil)
@@ -111,7 +116,8 @@ func TestUnwrapZipFiles(t *testing.T) {
 }
 
 func TestUnwrapZipFilesKeepsUnusableZip(t *testing.T) {
-	deflated := buildZip(t, zipEntry{"movie.mkv", bytes.Repeat([]byte("x"), 5000), zip.Deflate})
+	deflated := buildZip(t, zipEntry{"movie.iso", bytes.Repeat([]byte("x"), 5000), zip.Deflate},
+		zipEntry{"cover.pdf", []byte("must not be imported in place of the movie"), zip.Store})
 	dir := t.TempDir()
 	for name, data := range map[string][]byte{"deflated.zip": deflated, "broken.zip": []byte("not a zip")} {
 		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
@@ -123,7 +129,7 @@ func TestUnwrapZipFilesKeepsUnusableZip(t *testing.T) {
 		{Filename: "broken.zip", Size: 9, Segments: chunkSegments([]byte("not a zip"), 1000)},
 		{Filename: "book.epub", FirstSegmentBytes: zipMagic},
 	}
-	got, err := unwrapZipFiles(context.Background(), os.DirFS(dir), files)
+	got, err := unwrapZipFiles(context.Background(), func(f parser.ParsedFile) (fs.File, error) { return os.DirFS(dir).Open(f.Filename) }, files)
 	if err != nil {
 		t.Fatal(err)
 	}

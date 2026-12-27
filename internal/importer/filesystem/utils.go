@@ -77,6 +77,8 @@ func SeparateFiles(files []parser.ParsedFile, nzbType parser.NzbType) (regular, 
 		for _, file := range files {
 			if file.IsPar2Archive || IsPar2File(file.Filename) {
 				par2 = append(par2, file)
+			} else if file.Compression != nil {
+				regular = append(regular, file) // compressed zip member, never an archive part
 			} else {
 				// When the NZB is a 7z archive, all non-par2 files are archive parts.
 				// Only the first split part (.7z.001) contains the 7z magic bytes; subsequent

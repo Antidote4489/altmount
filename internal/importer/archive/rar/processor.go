@@ -2,25 +2,30 @@ package rar
 
 import (
 	"context"
+	stderrors "errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"log/slog"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/javi11/rardecode/v2"
+	"github.com/kipsilabs/altmount/internal/compressed"
 	"github.com/kipsilabs/altmount/internal/config"
 	"github.com/kipsilabs/altmount/internal/errors"
 	"github.com/kipsilabs/altmount/internal/importer/archive"
 	"github.com/kipsilabs/altmount/internal/importer/filesystem"
 	"github.com/kipsilabs/altmount/internal/importer/parser"
-	"github.com/kipsilabs/altmount/internal/importer/parser/fileinfo"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 	"github.com/kipsilabs/altmount/internal/pool"
 	"github.com/kipsilabs/altmount/internal/progress"
 	"github.com/kipsilabs/altmount/internal/usenet"
+	concpool "github.com/sourcegraph/conc/pool"
 )
 
 // rarProcessor handles RAR archive analysis and content extraction
@@ -156,7 +161,17 @@ func (rh *rarProcessor) AnalyzeRarContentFromNzb(ctx context.Context, rarFiles [
 	}
 
 	// Find the first RAR part using intelligent detection
-	mainRarFile, err := rh.getFirstRarPart(fileNames)
+	var volumes fs.FS = ufs
+	var mainRarFile string
+	set, err := rh.newPartialSet(ctx, ufs, fileNames, 1, maxConcurrentVolumes)
+	if set != nil && allFilesNoExt {
+		err = set.fail("its volumes have no usable names")
+	}
+	if err == nil && set != nil {
+		volumes, mainRarFile = set, set.first
+	} else if err == nil {
+		mainRarFile, err = rh.getFirstRarPart(fileNames)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +183,7 @@ func (rh *rarProcessor) AnalyzeRarContentFromNzb(ctx context.Context, rarFiles [
 		"has_password", password != "")
 
 	// Build options with password if provided
-	opts := []rardecode.Option{rardecode.FileSystem(ufs), rardecode.SkipCheck}
+	opts := []rardecode.Option{rardecode.FileSystem(volumes), rardecode.SkipCheck}
 	if password != "" {
 		opts = append(opts, rardecode.Password(password))
 		rh.log.DebugContext(ctx, "Using password to unlock RAR archive", "archive", mainRarFile)
@@ -180,8 +195,11 @@ func (rh *rarProcessor) AnalyzeRarContentFromNzb(ctx context.Context, rarFiles [
 		// from every provider still describes its file layout. Keep the
 		// import going: the missing bytes surface as a hole at read time
 		// (zero-fill / PAR2 repair) instead of failing the whole release for
-		// an end-of-archive block nobody needs.
-		opts = append(opts, rardecode.TolerateVolumeTailError(usenet.IsArticleNotFound))
+		// an end-of-archive block nobody needs. A partial import cannot: the
+		// headers that are gone may name a video.
+		if set == nil {
+			opts = append(opts, rardecode.TolerateVolumeTailError(usenet.IsArticleNotFound))
+		}
 	}
 
 	// Check context before expensive archive analysis operation
@@ -198,12 +216,12 @@ func (rh *rarProcessor) AnalyzeRarContentFromNzb(ctx context.Context, rarFiles [
 		return nil, errors.NewNonRetryableError(fmt.Sprintf("failed to iterate RAR archive %q", mainRarFile), err)
 	}
 
-	if len(aggregatedFiles) == 0 {
-		return nil, errors.NewNonRetryableError("no valid files found in RAR archive. Compressed or encrypted RARs are not supported", nil)
+	if len(aggregatedFiles) == 0 && set == nil {
+		return nil, errors.NewNonRetryableError("no valid files found in RAR archive", nil)
 	}
 
-	// Validate that no files are compressed
-	if err := rh.checkForCompressedFiles(aggregatedFiles); err != nil {
+	aggregatedFiles, compressions, err := rh.listMembers(ctx, volumes, set, aggregatedFiles, maxConcurrentVolumes)
+	if err != nil {
 		return nil, err
 	}
 
@@ -215,8 +233,11 @@ func (rh *rarProcessor) AnalyzeRarContentFromNzb(ctx context.Context, rarFiles [
 	// segments backing it — which only surfaces as an unplayable file at read time.
 	// Compare the file payload rardecode followed against the total bytes present in
 	// the supplied volumes and fail loudly here instead.
-	if err := checkVolumeCoverage(ctx, rh.log, aggregatedFiles, normalizedFiles, mainRarFile); err != nil {
-		return nil, err
+	// A partial import judges each file instead.
+	if set == nil {
+		if err := checkVolumeCoverage(ctx, rh.log, aggregatedFiles, normalizedFiles, mainRarFile); err != nil {
+			return nil, err
+		}
 	}
 
 	duration := time.Since(start)
@@ -231,7 +252,7 @@ func (rh *rarProcessor) AnalyzeRarContentFromNzb(ctx context.Context, rarFiles [
 
 	// Convert iterator results to RarContent
 	// Note: AES credentials are extracted per-file, not per-archive
-	Contents, err := rh.convertAggregatedFilesToRarContent(ctx, aggregatedFiles, normalizedFiles)
+	Contents, err := rh.convertAggregatedFilesToRarContent(ctx, set, aggregatedFiles, normalizedFiles, compressions)
 	if err != nil {
 		return nil, errors.NewNonRetryableError("failed to convert iterator results to RarContent", err)
 	}
@@ -307,10 +328,9 @@ func checkVolumeCoverage(ctx context.Context, log *slog.Logger, aggregatedFiles 
 }
 
 // contentCoverageMinPercent is the minimum fraction of a file's declared size that
-// its mapped segments must cover for the analysis to be trusted. RAR archives handled
-// here are always STORED (compressed files are rejected by checkForCompressedFiles), so
-// the segments — which carry the packed payload — must equal the unpacked declared size
-// bar a negligible tolerance.
+// its mapped segments must cover for the analysis to be trusted. The segments carry
+// the packed payload, which equals the declared size for STORED files; compressed files
+// are measured against their packed size instead.
 const contentCoverageMinPercent = 99
 
 // checkAnalyzedContentCoverage fails loudly when an analyzed file's declared size is not
@@ -319,15 +339,18 @@ const contentCoverageMinPercent = 99
 // still reports the inner file's full size from the header while only one volume of
 // segments is mapped. checkVolumeCoverage cannot see this — it only judges the volumes
 // within a single analyzed group, so a shattered set looks like a "complete" one-volume
-// archive to it. Validating declared-size-vs-mapped-segments here (safe because RAR is
-// always stored) converts what would otherwise surface as an unplayable file / health
-// "metadata gap" into an import failure.
+// archive to it. Validating declared-size-vs-mapped-segments here converts what would
+// otherwise surface as an unplayable file / health "metadata gap" into an import failure.
 func checkAnalyzedContentCoverage(ctx context.Context, log *slog.Logger, contents []Content) error {
 	for _, c := range contents {
 		if c.IsDirectory || c.Size <= 0 {
 			continue
 		}
 
+		expected := c.Size
+		if c.Compression != nil {
+			expected = c.Compression.PackedSize
+		}
 		var covered int64
 		if len(c.NestedSources) > 0 {
 			// Nested (encrypted-outer) files read through inner offsets; their coverage
@@ -336,55 +359,132 @@ func checkAnalyzedContentCoverage(ctx context.Context, log *slog.Logger, content
 				covered += ns.InnerLength
 			}
 		} else {
-			for _, seg := range c.Segments {
-				covered += seg.EndOffset - seg.StartOffset + 1
-			}
+			covered = segmentBytes(c.Segments)
 		}
 
-		if covered*100 >= c.Size*contentCoverageMinPercent {
+		if covered*100 >= expected*contentCoverageMinPercent {
 			continue
 		}
 
 		log.ErrorContext(ctx, "RAR-analyzed file is not fully backed by segments; the volume set is truncated or was not fully regrouped",
 			"file", c.Filename,
-			"declared_size", c.Size,
+			"declared_size", expected,
 			"covered_bytes", covered,
-			"coverage_percent", covered*100/c.Size,
+			"coverage_percent", covered*100/expected,
 		)
 		return errors.NewNonRetryableError(
-			fmt.Sprintf("RAR file %q is incomplete: segments cover only %d of %d bytes", c.Filename, covered, c.Size),
+			fmt.Sprintf("RAR file %q is incomplete: segments cover only %d of %d bytes", c.Filename, covered, expected),
 			nil,
 		)
 	}
 	return nil
 }
 
-func isStreamableOrMediaFile(filename string) bool {
-	if fileinfo.IsVideoFile(filename) || fileinfo.IsRarFile(filename) || fileinfo.Is7zFile(filename) {
-		return true
-	}
-	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".iso", ".flac", ".mp3", ".m4a", ".aac", ".wav", ".ogg", ".opus", ".m4b":
-		return true
-	}
-	return false
+// memberKey identifies an archive member by where its data starts.
+type memberKey struct {
+	volume string
+	offset int64
 }
 
-// checkForCompressedFiles validates that media files in the archive are not compressed.
-// Compressed media files cannot be streamed directly; non-media sidecars (such as .nfo or .txt)
-// are ignored so stored media files can proceed.
-func (rh *rarProcessor) checkForCompressedFiles(aggregatedFiles []rardecode.ArchiveFileInfo) error {
+func keyOf(af rardecode.ArchiveFileInfo) memberKey {
+	if len(af.Parts) == 0 {
+		return memberKey{}
+	}
+	return memberKey{af.Parts[0].Path, af.Parts[0].DataOffset}
+}
+
+// readCompressions returns how to unpack each compressed member that can be
+// unpacked on open (small, unencrypted, not part of a solid block), and why the
+// headers of the other small ones could not be used.
+func (rh *rarProcessor) readCompressions(ctx context.Context, fsys fs.FS, files []rardecode.ArchiveFileInfo, workers int) (map[memberKey]*metapb.Compression, map[memberKey]error) {
+	var mu sync.Mutex
+	out := make(map[memberKey]*metapb.Compression)
+	errs := make(map[memberKey]error)
+	p := concpool.New().WithMaxGoroutines(workers)
+	for _, af := range files {
+		if !af.Compressed || af.AnyEncrypted || len(af.Parts) == 0 ||
+			!archive.CanUnpackOnOpen(af.Name, af.TotalPackedSize, af.TotalUnpackedSize) {
+			continue
+		}
+		p.Go(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			header, err := readRarHeader(fsys, af)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				errs[keyOf(af)] = err
+				return
+			}
+			out[keyOf(af)] = &metapb.Compression{PackedSize: af.TotalPackedSize, RarHeader: header}
+		})
+	}
+	p.Wait()
+	if len(errs) > 0 && ctx.Err() == nil {
+		for _, err := range errs {
+			rh.log.WarnContext(ctx, "Compressed files in RAR archive cannot be unpacked on open", "files", len(errs), "first_error", err)
+			break
+		}
+	}
+	return out, errs
+}
+
+func readRarHeader(fsys fs.FS, af rardecode.ArchiveFileInfo) ([]byte, error) {
+	return readPartHeader(fsys, af, len(af.Parts)-1)
+}
+
+func readPartHeader(fsys fs.FS, af rardecode.ArchiveFileInfo, part int) ([]byte, error) {
+	last := af.Parts[part]
+	f, err := fsys.Open(last.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	s, ok := f.(io.Seeker)
+	if !ok {
+		return nil, fmt.Errorf("volume %q does not support seeking", last.Path)
+	}
+	// Nearly all headers fit the small window, which rarely needs a second article.
+	for _, window := range []int64{1 << 10, compressed.RarHeaderWindow} {
+		start := max(0, last.DataOffset-window)
+		if _, err := s.Seek(start, io.SeekStart); err != nil {
+			return nil, err
+		}
+		before := make([]byte, last.DataOffset-start)
+		if _, err := io.ReadFull(f, before); err != nil {
+			return nil, err
+		}
+		header, err := compressed.RarHeader(before, af.TotalPackedSize, af.TotalUnpackedSize)
+		if err == nil {
+			return header, nil
+		}
+		if stderrors.Is(err, compressed.ErrIncomplete) {
+			return nil, err
+		}
+		if start == 0 || window == compressed.RarHeaderWindow || !stderrors.Is(err, compressed.ErrNoRarHeader) {
+			return nil, fmt.Errorf("%w: %w", compressed.ErrUnsupported, err)
+		}
+	}
+	return nil, compressed.ErrUnsupported // not reached
+}
+
+// checkForCompressedFiles validates that media files in the archive can be served.
+// Members in compressions are unpacked on open; other compressed media files cannot be
+// streamed. Remaining non-media sidecars (such as .nfo or .txt) are ignored so stored
+// media files can proceed.
+func (rh *rarProcessor) checkForCompressedFiles(aggregatedFiles []rardecode.ArchiveFileInfo, compressions map[memberKey]*metapb.Compression) error {
 	hasStoredMedia := false
 	for _, file := range aggregatedFiles {
-		isMedia := isStreamableOrMediaFile(file.Name)
-		if file.Compressed {
+		isMedia := archive.IsStreamableOrMediaFile(file.Name)
+		if file.Compressed && compressions[keyOf(file)] == nil {
 			if isMedia {
 				compressionInfo := ""
 				if file.CompressionMethod != "" {
 					compressionInfo = fmt.Sprintf(" (uses %s compression)", file.CompressionMethod)
 				}
 				return errors.NewNonRetryableError(
-					fmt.Sprintf("compressed media files are not supported: %s%s", file.Name, compressionInfo),
+					fmt.Sprintf("compressed file cannot be unpacked: %s%s; %s", file.Name, compressionInfo, archive.UnpackLimits),
 					nil,
 				)
 			}
@@ -396,9 +496,9 @@ func (rh *rarProcessor) checkForCompressedFiles(aggregatedFiles []rardecode.Arch
 	// fail fast if none are stored.
 	if !hasStoredMedia {
 		for _, file := range aggregatedFiles {
-			if file.Compressed {
+			if file.Compressed && compressions[keyOf(file)] == nil {
 				return errors.NewNonRetryableError(
-					fmt.Sprintf("compressed files are not supported: %s", file.Name),
+					fmt.Sprintf("compressed file cannot be unpacked: %s; %s", file.Name, archive.UnpackLimits),
 					nil,
 				)
 			}
@@ -561,7 +661,7 @@ func (rh *rarProcessor) parseRarFilename(filename string) (base string, part int
 // convertAggregatedFilesToRarContent converts rarlist.AggregatedFile results to RarContent
 // Note: AES credentials are extracted per-file from each file's first part, similar to
 // the reference implementation in github.com/javi11/rardecode/blob/main/examples/rarextract/main.go
-func (rh *rarProcessor) convertAggregatedFilesToRarContent(ctx context.Context, aggregatedFiles []rardecode.ArchiveFileInfo, rarFiles []parser.ParsedFile) ([]Content, error) {
+func (rh *rarProcessor) convertAggregatedFilesToRarContent(ctx context.Context, set *partialSet, aggregatedFiles []rardecode.ArchiveFileInfo, rarFiles []parser.ParsedFile, compressions map[memberKey]*metapb.Compression) ([]Content, error) {
 	// Build a width-tolerant lookup for rar parts. rardecode follows a set by
 	// computing fixed-width volume names (e.g. ...part10.rar after ...part09.rar),
 	// while the NZB may use different padding (...part010.rar). Matching part.Path
@@ -576,7 +676,9 @@ func (rh *rarProcessor) convertAggregatedFilesToRarContent(ctx context.Context, 
 	out := make([]Content, 0, len(aggregatedFiles))
 
 	for _, af := range aggregatedFiles {
-		if af.Compressed {
+		compression := compressions[keyOf(af)]
+		if af.Compressed && compression == nil {
+			set.lose(af.Name)
 			rh.log.DebugContext(ctx, "Skipping compressed file in RAR archive", "file", af.Name)
 			continue
 		}
@@ -614,6 +716,7 @@ func (rh *rarProcessor) convertAggregatedFilesToRarContent(ctx context.Context, 
 			AesIV:             aesIV,
 			NzbdavID:          nzbdavID,
 			FirstSegmentBytes: firstSegBytes,
+			Compression:       compression,
 		}
 
 		var fileSegments []*metapb.SegmentData
@@ -636,9 +739,13 @@ func (rh *rarProcessor) convertAggregatedFilesToRarContent(ctx context.Context, 
 				continue
 			}
 
-			// Attempt to patch missing segments if needed
+			// Attempt to patch missing segments if needed. A patch would break the
+			// decoder, and a partial import takes whole files only, so those files
+			// are dropped below instead.
 			originalCovered := covered
-			sliced, covered, err = patchMissingSegment(sliced, part.PackedSize, covered)
+			if compression == nil && set == nil {
+				sliced, covered, err = patchMissingSegment(sliced, part.PackedSize, covered)
+			}
 			if err != nil {
 				return nil, errors.NewNonRetryableError(
 					fmt.Sprintf("incomplete NZB data for %s (part %s): %v",
@@ -661,11 +768,24 @@ func (rh *rarProcessor) convertAggregatedFilesToRarContent(ctx context.Context, 
 			fileSegments = append(fileSegments, sliced...)
 		}
 
+		if (compression != nil || set != nil) && segmentBytes(fileSegments) != af.TotalPackedSize {
+			set.lose(af.Name)
+			rh.log.WarnContext(ctx, "Skipping incomplete file in RAR archive", "file", af.Name)
+			continue
+		}
+
 		rc.Segments = fileSegments
 		out = append(out, rc)
 	}
 
 	return out, nil
+}
+
+func segmentBytes(segments []*metapb.SegmentData) (n int64) {
+	for _, s := range segments {
+		n += s.EndOffset - s.StartOffset + 1
+	}
+	return n
 }
 
 // patchMissingSegment attempts to patch a missing segment at the end of a part by duplicating
@@ -732,6 +852,18 @@ func isRarArchiveFile(filename string) bool {
 	return false
 }
 
+// UnpackNested replaces the RAR sets in the contents of an archive of any format
+// with the files they hold. It fails if one of them cannot be unpacked.
+func UnpackNested(ctx context.Context, poolManager pool.Manager, configGetter config.ConfigGetter, segmentStore func() usenet.SegmentStore, contents []Content) ([]Content, error) {
+	rh := &rarProcessor{
+		log:          slog.Default().With("component", "rar-processor"),
+		poolManager:  poolManager,
+		configGetter: configGetter,
+		segmentStore: segmentStore,
+	}
+	return rh.detectAndProcessNestedRars(ctx, contents)
+}
+
 // ExtractNestedRars unpacks each RAR set in contents independently, honoring the
 // allow_nested_rar_extraction setting. A set that fails is returned in rest.
 func (rh *rarProcessor) ExtractNestedRars(ctx context.Context, contents []Content) (extracted, rest []Content) {
@@ -748,6 +880,11 @@ func (rh *rarProcessor) ExtractNestedRars(ctx context.Context, contents []Conten
 		if err != nil {
 			rh.log.WarnContext(ctx, "Keeping nested RAR set unextracted",
 				"first_file", set[0].Filename, "volumes", len(set), "error", err)
+			if ctx.Err() == nil && archive.PartialImportFrom(ctx).NoteIncomplete() {
+				for i := range set {
+					set[i].Err = err
+				}
+			}
 			rest = append(rest, set...)
 			continue
 		}
@@ -837,7 +974,7 @@ func (rh *rarProcessor) detectAndProcessNestedRars(ctx context.Context, outerCon
 			return nil, fmt.Errorf("failed to process nested RAR %q: %w", base, err)
 		}
 
-		if len(innerFiles) == 0 {
+		if len(innerFiles) == 0 && !archive.PartialImportFrom(ctx).IsActive() {
 			return nil, fmt.Errorf("nested RAR %q contained no extractable files", base)
 		}
 
@@ -867,7 +1004,7 @@ func (rh *rarProcessor) processNestedRarContent(ctx context.Context, innerRarCon
 	entries := make([]filesystem.DecryptingFileEntry, 0, len(innerRarContents))
 	for _, c := range innerRarContents {
 		entry := archive.DecryptingEntry(c)
-		if !outerEncrypted {
+		if !outerEncrypted && c.PackedSize > 0 { // 7z members have none
 			entry.DecryptedSize = c.PackedSize
 		}
 		entries = append(entries, entry)
@@ -887,7 +1024,14 @@ func (rh *rarProcessor) processNestedRarContent(ctx context.Context, innerRarCon
 		fileNames[i] = c.Filename
 	}
 
-	mainRarFile, err := rh.getFirstRarPart(fileNames)
+	var volumes fs.FS = dfs
+	var mainRarFile string
+	set, err := rh.newPartialSet(ctx, dfs, fileNames, archive.NestedDepth(ctx), maxConcurrentVolumes)
+	if err == nil && set != nil {
+		volumes, mainRarFile = set, set.first
+	} else if err == nil {
+		mainRarFile, err = rh.getFirstRarPart(fileNames)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to find first inner RAR part: %w", err)
 	}
@@ -898,22 +1042,21 @@ func (rh *rarProcessor) processNestedRarContent(ctx context.Context, innerRarCon
 		"outer_encrypted", outerEncrypted)
 
 	// Analyze inner RAR (no password — inner RAR is unencrypted)
-	opts := []rardecode.Option{rardecode.FileSystem(dfs), rardecode.SkipCheck}
+	opts := []rardecode.Option{rardecode.FileSystem(volumes), rardecode.SkipCheck}
 	if len(innerRarContents) > 1 {
 		opts = append(opts, rardecode.ParallelRead(true), rardecode.MaxConcurrentVolumes(maxConcurrentVolumes))
 	}
-
 	aggregatedFiles, err := rardecode.ListArchiveInfo(mainRarFile, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to analyze inner RAR: %w", err)
 	}
 
-	if len(aggregatedFiles) == 0 {
+	if len(aggregatedFiles) == 0 && set == nil {
 		return nil, nil
 	}
 
-	// Validate inner files are stored (uncompressed)
-	if err := rh.checkForCompressedFiles(aggregatedFiles); err != nil {
+	aggregatedFiles, compressions, err := rh.listMembers(ctx, volumes, set, aggregatedFiles, maxConcurrentVolumes)
+	if err != nil {
 		return nil, err
 	}
 
@@ -928,21 +1071,35 @@ func (rh *rarProcessor) processNestedRarContent(ctx context.Context, innerRarCon
 	// Map inner files to outer segments
 	var result []Content
 	for _, af := range aggregatedFiles {
+		compression := compressions[keyOf(af)]
+		if af.Compressed && compression == nil {
+			set.lose(af.Name)
+			continue
+		}
 		normalizedName := strings.ReplaceAll(af.Name, "\\", "/")
 
 		if outerEncrypted {
 			content, err := rh.mapNestedFileEncrypted(ctx, af, normalizedName, innerVolumeIndex)
 			if err != nil {
 				rh.log.WarnContext(ctx, "Failed to map nested file (encrypted)", "file", af.Name, "error", err)
+				set.lose(af.Name)
 				continue
 			}
+			content.Compression = compression
 			result = append(result, content)
 		} else {
-			content, err := rh.mapNestedFileFlat(ctx, af, normalizedName, innerVolumeIndex)
+			content, err := rh.mapNestedFileFlat(ctx, af, normalizedName, innerVolumeIndex, set == nil && !af.Compressed)
 			if err != nil {
 				rh.log.WarnContext(ctx, "Failed to map nested file (flat)", "file", af.Name, "error", err)
+				set.lose(af.Name)
 				continue
 			}
+			if (compression != nil || set != nil) && segmentBytes(content.Segments) != af.TotalPackedSize {
+				set.lose(af.Name)
+				rh.log.WarnContext(ctx, "Skipping incomplete file in nested RAR", "file", af.Name)
+				continue
+			}
+			content.Compression = compression
 			result = append(result, content)
 		}
 	}
@@ -952,7 +1109,7 @@ func (rh *rarProcessor) processNestedRarContent(ctx context.Context, innerRarCon
 
 // mapNestedFileFlat maps an inner file to flattened outer segments (unencrypted outer RAR).
 // Combined offset = outer segment slicing at inner file's data offset within the inner volume.
-func (rh *rarProcessor) mapNestedFileFlat(ctx context.Context, af rardecode.ArchiveFileInfo, normalizedName string, innerVolumeIndex partLocator[*Content]) (Content, error) {
+func (rh *rarProcessor) mapNestedFileFlat(ctx context.Context, af rardecode.ArchiveFileInfo, normalizedName string, innerVolumeIndex partLocator[*Content], patch bool) (Content, error) {
 	rc := Content{
 		InternalPath: normalizedName,
 		Filename:     filepath.Base(normalizedName),
@@ -980,13 +1137,14 @@ func (rh *rarProcessor) mapNestedFileFlat(ctx context.Context, af rardecode.Arch
 			continue
 		}
 
-		sliced, covered, err = patchMissingSegment(sliced, part.PackedSize, covered)
+		if patch { // otherwise the caller drops incomplete files
+			sliced, _, err = patchMissingSegment(sliced, part.PackedSize, covered)
+		}
 		if err != nil {
 			return Content{}, errors.NewNonRetryableError(
 				fmt.Sprintf("incomplete nested NZB data for %s (part %s): %v", af.Name, filepath.Base(part.Path), err), nil)
 		}
 
-		_ = covered
 		fileSegments = append(fileSegments, sliced...)
 	}
 

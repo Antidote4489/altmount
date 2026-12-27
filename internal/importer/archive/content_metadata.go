@@ -27,14 +27,16 @@ func NewFileMetadataFromContent(
 	now := time.Now().Unix()
 
 	meta := &metapb.FileMetadata{
-		FileSize:      content.Size,
-		SourceNzbPath: sourceNzbPath,
-		Status:        metapb.FileStatus_FILE_STATUS_HEALTHY,
-		CreatedAt:     now,
-		ModifiedAt:    now,
-		SegmentData:   content.Segments,
-		ReleaseDate:   releaseDate,
-		NzbdavId:      nzbdavId,
+		FileSize:       content.Size,
+		SourceNzbPath:  sourceNzbPath,
+		Status:         metapb.FileStatus_FILE_STATUS_HEALTHY,
+		CreatedAt:      now,
+		ModifiedAt:     now,
+		SegmentData:    content.Segments,
+		ReleaseDate:    releaseDate,
+		NzbdavId:       nzbdavId,
+		Compression:    content.Compression,
+		PartialRelease: content.PartialRelease,
 	}
 
 	// Set AES encryption if keys are present (single-layer encrypted archive)

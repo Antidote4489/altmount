@@ -406,3 +406,18 @@ func TestJudgeValidation_PeerHeaderMismatchWinsOverKnownHoles(t *testing.T) {
 	require.ErrorIs(t, event.Error, ErrPeerLayoutMismatch)
 	require.NotNil(t, event.Stats)
 }
+
+// The segments of a compressed member cover its packed size, not the file size.
+func TestHealthCheckCompressedMemberIsHealthy(t *testing.T) {
+	env := newHoleTestEnv(t, "movie.mp4", 4*1024*1024, 1024)
+	meta, err := env.ms.ReadFileMetadata(env.filePath)
+	require.NoError(t, err)
+	meta.Compression = &metapb.Compression{PackedSize: meta.FileSize}
+	meta.FileSize *= 2
+	require.NoError(t, env.ms.WriteFileMetadata(env.filePath, meta))
+
+	event := env.cleanSweep(t, env.checker.prepareCheck(context.Background(), env.filePath))
+	assert.Equal(t, EventTypeFileHealthy, event.Type, "err: %v", event.Error)
+	_, eligible := classificationInput(env.filePath, meta)
+	assert.False(t, eligible, "packed bytes must never be zero-filled")
+}

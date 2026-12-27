@@ -1178,6 +1178,20 @@ func (proc *Processor) ProcessNzbFile(ctx context.Context, filePath, relativePat
 	}
 
 	cfg := proc.configGetter()
+	attempt := func(ctx context.Context) (string, []string, error) {
+		return proc.processNzbFile(ctx, cfg, filePath, relativePath, queueID, allowedExtensionsOverride, virtualDirOverride, extractedFiles, category, metadata, downloadID)
+	}
+	isStremio := (category != nil && *category == "stremio") || (downloadID != nil && strings.HasPrefix(*downloadID, "stremio:"))
+	if !cfg.GetImportAllowPartialArchives() || isStremio {
+		return attempt(ctx)
+	}
+	return proc.importWithPartialFallback(ctx, repairOnImport(cfg, category, downloadID), attempt)
+}
+
+// processNzbFile is one attempt of ProcessNzbFile. With a partial import in ctx,
+// see archive.PartialImport, it stops early or leaves damaged files out.
+func (proc *Processor) processNzbFile(ctx context.Context, cfg *config.Config, filePath, relativePath string, queueID int, allowedExtensionsOverride *[]string, virtualDirOverride *string, extractedFiles []parser.ExtractedFileInfo, category *string, metadata *string, downloadID *string) (string, []string, error) {
+	partial := archive.PartialImportFrom(ctx)
 
 	// Determine max connections to use
 
@@ -1228,7 +1242,7 @@ func (proc *Processor) ProcessNzbFile(ctx context.Context, filePath, relativePat
 		// release can replace the probe, warm-up and archive analysis below.
 		// Any problem falls through to the normal import.
 		var prebuilt *prebuiltStore
-		if proc.peerFastPath.Load() != nil {
+		if proc.peerFastPath.Load() != nil && !partial.IsActive() {
 			vd := ""
 			if virtualDirOverride != nil {
 				vd = *virtualDirOverride
@@ -1278,7 +1292,11 @@ func (proc *Processor) ProcessNzbFile(ctx context.Context, filePath, relativePat
 				proc.parser.WarmFirstSegments(warmCtx, n.Files)
 			}()
 			var fastFailErr error
-			brokenIdx, missingIDs, degradedFiles, fastFailErr = proc.preParseFastFail(ctx, n, cfg, queueID, category, downloadID)
+			if partial.IsActive() {
+				brokenIdx, fastFailErr = proc.partialSweep(ctx, n, cfg)
+			} else {
+				brokenIdx, missingIDs, degradedFiles, fastFailErr = proc.preParseFastFail(ctx, n, cfg, queueID, category, downloadID)
+			}
 			if fastFailErr != nil {
 				cancelWarm()
 			}
@@ -1292,6 +1310,9 @@ func (proc *Processor) ProcessNzbFile(ctx context.Context, filePath, relativePat
 				trimmed = true
 				proc.parser.TrimArticles(ctx, n.Files, pastEnd.keep)
 				brokenIdx, missingIDs, degradedFiles, fastFailErr = proc.preParseFastFail(ctx, n, cfg, queueID, category, downloadID)
+			}
+			if incompleteSet(n, brokenIdx, fastFailErr) && partial.NoteIncomplete() && !partial.IsActive() {
+				return "", nil, NewNonRetryableError("a RAR set is incomplete", multifile.ErrNoFilesProcessed)
 			}
 			if fastFailErr != nil {
 				// A deferral is not a failure: propagate it so the service parks
@@ -1330,6 +1351,7 @@ func (proc *Processor) ProcessNzbFile(ctx context.Context, filePath, relativePat
 				return "", nil, NewNonRetryableError("NZB validation failed", err)
 			}
 			degradedFiles = mergeDegradedFiles(degradedFiles, parsed.DegradedFiles)
+			noteUnparsed(ctx, n, brokenIdx, parsed)
 
 			inner, resolveErr := proc.resolveNestedNzb(ctx, parsed)
 			var jobs *nestedNzbJobsError
@@ -1429,6 +1451,14 @@ func (proc *Processor) ProcessNzbFile(ctx context.Context, filePath, relativePat
 
 	// Step 3: Separate files by type (regular, archive, PAR2)
 	regularFiles, archiveFiles, par2Files := filesystem.SeparateFiles(parsed.Files, parsed.Type)
+	if partial.IsActive() {
+		if len(archiveFiles) == 0 {
+			return "", nil, NewNonRetryableError("nothing is left of its archives", nil)
+		}
+		for _, f := range regularFiles {
+			partial.Loose = append(partial.Loose, f.Filename)
+		}
+	}
 
 	// Check for cancellation before main processing
 	if err := proc.checkCancellation(ctx); err != nil {
@@ -1596,7 +1626,7 @@ func (proc *Processor) ProcessNzbFile(ctx context.Context, filePath, relativePat
 		proc.queueImportRepairs(ctx, repairOnImport(cfg, category, downloadID), writtenPaths, degradedFiles)
 		proc.recordNZBPassword(ctx, parsed, metadata, writtenPaths)
 		proc.updateProgress(queueID, 100)
-	} else if repairEnabled, hasPar2 := repairOnImport(cfg, category, downloadID), len(par2Files) > 0; shouldDeferCorruptArchive(err, repairEnabled, hasPar2) || shouldDeferMissingArchive(err, repairEnabled, hasPar2) {
+	} else if repairEnabled, hasPar2 := repairOnImport(cfg, category, downloadID) && !partial.IsActive(), len(par2Files) > 0; shouldDeferCorruptArchive(err, repairEnabled, hasPar2) || shouldDeferMissingArchive(err, repairEnabled, hasPar2) {
 		// Corrupt-but-present articles, or an article the fast-fail probe's
 		// sample missed, broke the archive analysis. Park the import for an
 		// NZB-mode repair whose verify sweep checks every article against the
@@ -1877,6 +1907,7 @@ func (proc *Processor) processRarArchive(
 	// "DIR:" prefix signals handleProcessingFailure to delete the whole directory.
 	writtenPaths := []string{"DIR:" + nzbFolder}
 	regularFilesProcessed := false
+	partial := archive.PartialImportFrom(ctx)
 
 	// Process regular files first if any
 	if len(regularFiles) > 0 {
@@ -1944,7 +1975,7 @@ func (proc *Processor) processRarArchive(
 			SegmentIndex:           storeIndex,
 			StoreRef:               storeRef,
 		})
-		if errors.Is(err, rar.ErrNoAllowedFiles) && regularFilesProcessed {
+		if errors.Is(err, rar.ErrNoAllowedFiles) && regularFilesProcessed && !partial.IsActive() {
 			proc.log.InfoContext(ctx, "RAR archive has no allowed files; keeping imported regular files",
 				"nzb", parsed.Path, "regular_files", len(regularFiles))
 		} else if err != nil {

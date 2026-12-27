@@ -116,7 +116,7 @@ func ProcessRegularFiles(
 			// Validate segments (local structural checks; network reachability confirmed at import start)
 			if err := validation.ValidateSegmentsForFile(
 				filename,
-				file.Size,
+				file.StoredSize(),
 				file.Segments,
 				file.Encryption,
 			); err != nil {
@@ -139,6 +139,7 @@ func ProcessRegularFiles(
 				file.NzbdavID,
 			)
 
+			fileMeta.Compression = file.Compression
 			fileMeta.OriginalFilename = filepath.Base(file.OriginalFilename)
 			if file.OriginalFilename == "" {
 				fileMeta.OriginalFilename = filepath.Base(file.Filename)

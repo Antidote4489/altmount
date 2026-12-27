@@ -12,6 +12,7 @@ import (
 	"github.com/javi11/nntppool/v5"
 	"github.com/javi11/nzbparser"
 	"github.com/kipsilabs/altmount/internal/config"
+	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 	"github.com/kipsilabs/altmount/internal/pool"
 	"github.com/kipsilabs/altmount/internal/testsupport/fakepool"
 	"github.com/kipsilabs/altmount/internal/testsupport/segments"
@@ -452,4 +453,20 @@ func TestExtractNzbPasswordOrigin(t *testing.T) {
 	assert.Equal(t, PasswordOriginNone, parsed.PasswordOrigin())
 	parsed.SetPassword("x")
 	assert.Equal(t, PasswordOriginNone, parsed.PasswordOrigin(), "an origin is only reported for a password that was extracted")
+}
+
+// A deflated zip member is a finished file, whatever archives lie next to it.
+func TestPropagateArchiveType_SkipsCompressedMembers(t *testing.T) {
+	for _, typ := range []NzbType{NzbTypeRarArchive, NzbType7zArchive} {
+		parsed := &ParsedNzb{Type: typ, Files: []ParsedFile{
+			{Filename: "page.001", Size: 9, Compression: &metapb.Compression{PackedSize: 3}},
+			{Filename: "volume.001", Size: 9},
+		}}
+		(&Parser{}).propagateArchiveType(parsed)
+		member, volume := parsed.Files[0], parsed.Files[1]
+		assert.False(t, member.IsRarArchive || member.Is7zArchive)
+		assert.True(t, volume.IsRarArchive || volume.Is7zArchive)
+		assert.EqualValues(t, 3, member.StoredSize())
+		assert.EqualValues(t, 9, volume.StoredSize())
+	}
 }

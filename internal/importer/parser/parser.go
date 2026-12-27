@@ -1945,20 +1945,21 @@ func extractNzbPasswordWithOrigin(n *nzbparser.Nzb, nzbPath string) (string, Pas
 
 // propagateArchiveType sets the archive-type flag on non-PAR2 files that are
 // archive parts (including split continuation volumes with numeric or extensionless names).
-// Known media and sidecars are excluded unless already detected as archive parts.
+// Known media and sidecars are excluded unless already detected as archive parts, and
+// so are compressed zip members, which are never archive parts.
 func (p *Parser) propagateArchiveType(parsed *ParsedNzb) {
 	switch parsed.Type {
 	case NzbType7zArchive:
 		for i := range parsed.Files {
 			f := &parsed.Files[i]
-			if !f.IsPar2Archive && !fileinfo.IsPar2File(f.Filename) && !isPar2SidecarExtension(f.Filename) {
+			if f.Compression == nil && !f.IsPar2Archive && !fileinfo.IsPar2File(f.Filename) && !isPar2SidecarExtension(f.Filename) {
 				f.Is7zArchive = true
 			}
 		}
 	case NzbTypeRarArchive:
 		for i := range parsed.Files {
 			f := &parsed.Files[i]
-			if !f.IsPar2Archive && !fileinfo.IsPar2File(f.Filename) && !isPar2SidecarExtension(f.Filename) &&
+			if f.Compression == nil && !f.IsPar2Archive && !fileinfo.IsPar2File(f.Filename) && !isPar2SidecarExtension(f.Filename) &&
 				(f.IsRarArchive || !fileinfo.IsKnownMediaExtension(f.Filename)) {
 				f.IsRarArchive = true
 			}

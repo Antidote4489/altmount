@@ -69,6 +69,8 @@ type MetadataRemoteFile struct {
 	padRecorder      *padRecorder             // Process-lived worker persisting degraded-pad events
 	patchSource      PatchSource              // Repaired-article payloads (nil = PAR2 repair disabled)
 	repairEnqueuer   RepairEnqueuer           // Queues PAR2 repairs (nil = PAR2 repair disabled)
+	unpacker         Unpacker                 // Decodes compressed archive members (nil = cannot be opened)
+	unpackDir        string                   // Where unpacked archive members are kept
 	renameMu         sync.Mutex               // Mutex to protect rename operations from race conditions
 	deleteGuard      deleteGuard
 }
@@ -77,6 +79,14 @@ type MetadataRemoteFile struct {
 // during boot, before the filesystem serves reads.
 func (mrf *MetadataRemoteFile) SetPatchSource(ps PatchSource) {
 	mrf.patchSource = ps
+}
+
+// SetUnpacker wires the decoder for compressed archive members and the folder for
+// its output. It is injected
+// so that packages serving files do not have to link archive code. Call during
+// boot, before the filesystem serves reads.
+func (mrf *MetadataRemoteFile) SetUnpacker(u Unpacker, dir string) {
+	mrf.unpacker, mrf.unpackDir = u, dir
 }
 
 // SetRepairEnqueuer wires the PAR2 repair queue into both playback triggers:
@@ -332,6 +342,14 @@ func (mrf *MetadataRemoteFile) OpenFile(ctx context.Context, name string) (bool,
 		segmentStore:     mrf.resolveSegmentStore(),
 	}
 
+	if fileMeta.Compression != nil {
+		f, err := newUnpackedFile(virtualFile, fileMeta.Compression, mrf.unpacker, mrf.unpackDir)
+		if err != nil {
+			virtualFile.Close()
+			return true, nil, err
+		}
+		return true, f, nil
+	}
 	return true, virtualFile, nil
 }
 
@@ -858,6 +876,9 @@ type fileHandleMeta struct {
 	// feature. Non-empty enables the continuous-timeline TS remux on reads;
 	// empty (every other file) bypasses it entirely.
 	ClipBoundaries []*metapb.ClipBoundary
+	// Packed marks the packed bytes of a compressed member: any gap breaks the
+	// decoder, so they are never zero-filled.
+	Packed bool
 	// KnownHoles is the persisted hole map: segments confirmed missing on all
 	// providers, zero-filled during streaming without a fetch round-trip.
 	KnownHoles []*metapb.HoleRun
@@ -1780,6 +1801,10 @@ func (mvf *MetadataVirtualFile) createEncryptedReaderAtOffset(ctx context.Contex
 func (mvf *MetadataVirtualFile) Seek(offset int64, whence int) (int64, error) {
 	mvf.mu.Lock()
 	defer mvf.mu.Unlock()
+
+	if mvf.meta == nil {
+		return 0, ErrFileClosed
+	}
 
 	var abs int64
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/kipsilabs/altmount/internal/compressed"
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 )
 
@@ -34,17 +35,17 @@ func storedZip(t *testing.T, entries map[string][]byte, deflate ...string) []byt
 	return buf.Bytes()
 }
 
-func TestZipStoredEntriesNestedAndAdapter(t *testing.T) {
+func TestListZipEntriesNestedAndAdapter(t *testing.T) {
 	media := bytes.Repeat([]byte("MKV!"), 3000)
 	inner := storedZip(t, map[string][]byte{"movie.mkv": media})
 	outer := storedZip(t, map[string][]byte{"../../sub/inner.zip": inner}, "info.nfo")
 
 	// Read through the ReadSeeker adapter, as the RAR/7z path does.
-	entries, skipped, err := ZipStoredEntries(context.Background(), &seekReaderAt{rs: bytes.NewReader(outer)}, int64(len(outer)))
+	entries, skipped, err := ListZipEntries(context.Background(), &seekReaderAt{rs: bytes.NewReader(outer)}, int64(len(outer)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if skipped != 1 || len(entries) != 1 {
+	if skipped != 0 || len(entries) != 2 {
 		t.Fatalf("entries=%+v skipped=%d", entries, skipped)
 	}
 	e := entries[0]
@@ -54,6 +55,15 @@ func TestZipStoredEntriesNestedAndAdapter(t *testing.T) {
 	if !bytes.Equal(outer[e.Offset:e.Offset+e.Size], media) {
 		t.Fatal("nested entry offset is not absolute within the outer zip")
 	}
+	nfo := entries[1]
+	if nfo.Name != "info.nfo" || nfo.Compression == nil {
+		t.Fatalf("deflated entry = %+v, want it marked for unpacking on open", nfo)
+	}
+	var data bytes.Buffer
+	err = compressed.Decode(nfo.Compression, nfo.Size, bytes.NewReader(outer[nfo.Offset:nfo.Offset+nfo.PackedSize]), &data)
+	if err != nil || int64(data.Len()) != nfo.Size {
+		t.Fatalf("unpacked %d bytes, err %v", data.Len(), err)
+	}
 }
 
 func TestZipEntriesToContents(t *testing.T) {
@@ -61,7 +71,7 @@ func TestZipEntriesToContents(t *testing.T) {
 		{Id: "a", StartOffset: 0, EndOffset: 99, SegmentSize: 100},
 		{Id: "b", StartOffset: 0, EndOffset: 99, SegmentSize: 100},
 	}
-	entries := []ZipEntry{{Name: "dir/x.mkv", Offset: 90, Size: 20}}
+	entries := []ZipEntry{{Name: "dir/x.mkv", Offset: 90, Size: 20, PackedSize: 20}}
 
 	plain, err := ZipEntriesToContents(Content{InternalPath: "Release/x.zip", Size: 200, Segments: segs}, entries)
 	if err != nil {
@@ -93,7 +103,10 @@ func TestExpandNestedArchivesStopsAtMaxDepth(t *testing.T) {
 		rounds++
 		return contents, nil
 	}
-	got := ExpandNestedArchives(context.Background(), []Content{{Filename: "again.rar"}}, nil, 1, 0, endless)
+	got , err := ExpandNestedArchives(context.Background(), []Content{{Filename: "again.rar"}}, nil, 1, 0, endless)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if rounds != 5 || len(got) != 1 {
 		t.Fatalf("rounds = %d, contents = %d; want 5 rounds and the archive kept", rounds, len(got))
 	}

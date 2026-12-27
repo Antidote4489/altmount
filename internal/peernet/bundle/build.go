@@ -57,6 +57,8 @@ const (
 	ReasonOtherEncryption ShareReason = "unsupported_encryption"
 	ReasonPasswordNotNZB  ShareReason = "password_not_from_nzb"
 	ReasonLocalPatch      ShareReason = "healed_by_local_patch"
+	ReasonCompressed      ShareReason = "compressed_archive_member"
+	ReasonPartialRelease  ShareReason = "partial_release"
 	// ReasonPartLayout: the file is stored across archive volumes but its part
 	// boundaries cannot be recovered reliably (a repeated article, or two
 	// separate runs of one volume).
@@ -104,6 +106,10 @@ func checkShareable(fi *FileInput, name string) error {
 		return &NotShareableError{File: name, Reason: ReasonOtherEncryption}
 	}
 	switch {
+	case m.Compression != nil:
+		return &NotShareableError{File: name, Reason: ReasonCompressed}
+	case m.PartialRelease:
+		return &NotShareableError{File: name, Reason: ReasonPartialRelease}
 	case fi.PatchedLocally:
 		return &NotShareableError{File: name, Reason: ReasonLocalPatch}
 	case hasKeyMaterial(m) && !fi.PasswordFromNZB:
