@@ -19,6 +19,9 @@ var (
 
 	// Multi-volume archive suffixes are never obfuscated: .partNN.rar, .rNN to .zNN, .NNN
 	archiveVolumePattern = regexp.MustCompile(`(?i)(?:\.part\d+\.rar|\.r\d{2,3}|\.[r-z]\d{2}|\.\d{2,3})$`)
+
+	// name.partNN.<ext>: a RAR volume posted under another extension, if its content says so.
+	partVolumePattern = regexp.MustCompile(`(?i)^(.+)\.part\d+(\.[a-z0-9]+)$`)
 )
 
 // GetFileInfos extracts file information from NZB files with first segment data
@@ -51,7 +54,36 @@ func GetFileInfos(
 		fileInfos = append(fileInfos, info)
 	}
 
+	restoreRarVolumeExtensions(fileInfos)
 	return fileInfos
+}
+
+// restoreRarVolumeExtensions renames RAR volumes posted under another extension
+// (name.part001.jpg) to name.part001.rar. Grouping and volume following go by
+// name, so each volume would otherwise be read as an archive of its own. One RAR
+// signature is enough for the whole set: a volume whose first article is missing
+// has none.
+func restoreRarVolumeExtensions(files []*FileInfo) {
+	setKey := func(f *FileInfo) string {
+		m := partVolumePattern.FindStringSubmatch(f.Filename)
+		if m == nil || strings.EqualFold(m[2], ".rar") || IsPar2File(f.Filename) {
+			return ""
+		}
+		return strings.ToLower(m[1] + m[2])
+	}
+
+	rarSets := make(map[string]bool)
+	for _, f := range files {
+		if key := setKey(f); key != "" && HasRarMagic(f.First16KB) {
+			rarSets[key] = true
+		}
+	}
+	for _, f := range files {
+		if rarSets[setKey(f)] {
+			f.Filename = strings.TrimSuffix(f.Filename, filepath.Ext(f.Filename)) + ".rar"
+			f.IsRar = true
+		}
+	}
 }
 
 // fileSetKey groups files that belong together: the volumes of one archive set,

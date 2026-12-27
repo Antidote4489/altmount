@@ -2,8 +2,10 @@ package importer
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -396,6 +398,38 @@ func TestImportBattery_RarMultiPart(t *testing.T) {
 	// Archive extracted files must be written directly in v3 format (this is the
 	// path that previously stayed v1 because writtenPaths held only the DIR marker).
 	assertV3MetaDir(t, env, "/archive")
+}
+
+// TestImportBattery_RarVolumesDisguisedAsJpg imports a multi-volume RAR whose
+// volumes were posted as name.partNN.jpg.
+func TestImportBattery_RarVolumesDisguisedAsJpg(t *testing.T) {
+	entries := loadManifest(t, "rar_multi")
+	env := newBatteryEnv(t)
+
+	part01 := loadFixture(t, filepath.Join("rar_multi", "archive.part01.rar"))
+	part02 := loadFixture(t, filepath.Join("rar_multi", "archive.part02.rar"))
+
+	nzb := nzbbuild.Build(
+		nzbbuild.File{Subject: "Some.Release.2024.part01.jpg", Segments: env.registerContent("rar-jpg-p01", part01, archivePartSize, 1.0, nil)},
+		nzbbuild.File{Subject: "Some.Release.2024.part02.jpg", Segments: env.registerContent("rar-jpg-p02", part02, archivePartSize, 1.0, nil)},
+	)
+	if _, _, err := env.runImport(nzb, "archive"); err != nil {
+		t.Fatalf("import failed: %v", err)
+	}
+	assertInnerFile(t, env, "/archive", entries)
+
+	// Stream it back: whole, then from an offset inside the second volume.
+	want := loadFixture(t, "payload_a.bin")
+	f := openImported(t, env, context.Background(), "/archive/"+env.listDir("/archive")[0])
+	for _, offset := range []int64{0, 150_000} {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			t.Fatalf("seek to %d: %v", offset, err)
+		}
+		got, err := io.ReadAll(f)
+		if err != nil || !bytes.Equal(got, want[offset:]) {
+			t.Errorf("read from %d: %d bytes, err %v; want the %d original bytes", offset, len(got), err, len(want[offset:]))
+		}
+	}
 }
 
 // TestImportBattery_RarWidthMismatchVolumeNaming imports a multi-volume RAR whose
