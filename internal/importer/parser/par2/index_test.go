@@ -296,12 +296,13 @@ func parseUntilFixture(t *testing.T) ([]io.Reader, int) {
 	return streams, len(set.Volumes)
 }
 
-func TestParseIndexUntilStopsOnceEnough(t *testing.T) {
+func TestParseSetsStopsOnceEnough(t *testing.T) {
 	streams, _ := parseUntilFixture(t)
-	idx, err := par2.ParseIndexUntil(streams, func(i *par2.Index) bool { return len(i.Recovery) >= 2 })
+	sets, err := par2.ParseSets(streams, func(s []*par2.Index) bool { return len(s[0].Recovery) >= 2 })
 	if err != nil {
 		t.Fatal(err)
 	}
+	idx := sets[0]
 	if len(idx.Recovery) != 2 {
 		t.Fatalf("recovery slices = %d, want the parse to stop at 2", len(idx.Recovery))
 	}
@@ -310,12 +311,13 @@ func TestParseIndexUntilStopsOnceEnough(t *testing.T) {
 	}
 }
 
-func TestParseIndexUntilReadsEverythingWhenNeverEnough(t *testing.T) {
+func TestParseSetsReadsEverythingWhenNeverEnough(t *testing.T) {
 	streams, volumes := parseUntilFixture(t)
-	idx, err := par2.ParseIndexUntil(streams, func(*par2.Index) bool { return false })
+	sets, err := par2.ParseSets(streams, func(_ []*par2.Index) bool { return false })
 	if err != nil {
 		t.Fatal(err)
 	}
+	idx := sets[0]
 	if len(idx.Recovery) != volumes {
 		t.Fatalf("recovery slices = %d, want %d", len(idx.Recovery), volumes)
 	}
@@ -323,15 +325,45 @@ func TestParseIndexUntilReadsEverythingWhenNeverEnough(t *testing.T) {
 
 // Stopping must not skip the only copy of the metadata: until it is complete the
 // parse keeps going, however many recovery slices it has already seen.
-func TestParseIndexUntilWaitsForCompleteMetadata(t *testing.T) {
+func TestParseSetsWaitsForCompleteMetadata(t *testing.T) {
 	streams, volumes := parseUntilFixture(t)
 	// Recovery volumes first: they carry no metadata here, the index comes last.
 	reordered := append(append([]io.Reader{}, streams[1:]...), streams[0])
-	idx, err := par2.ParseIndexUntil(reordered, func(*par2.Index) bool { return true })
+	sets, err := par2.ParseSets(reordered, func(_ []*par2.Index) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
+	idx := sets[0]
 	if len(idx.Recovery) != volumes || len(idx.Files) != 1 {
 		t.Fatalf("recovery=%d files=%d, want every stream read", len(idx.Recovery), len(idx.Files))
+	}
+}
+
+// An NZB can hold the PAR2 files of several archives. Their exponents repeat, so
+// mixing them loses recovery slices and pairs them with the wrong files.
+func TestParseSetsKeepsSetsApart(t *testing.T) {
+	a := par2gen.BuildFull(512, []par2gen.FileEntry{{Name: "a.rar", Content: bytes.Repeat([]byte("a"), 3000)}}, 3)
+	b := par2gen.BuildFull(1024, []par2gen.FileEntry{{Name: "b.rar", Content: bytes.Repeat([]byte("b"), 5000)}}, 2)
+	streams := []io.Reader{bytes.NewReader(a.Index), bytes.NewReader(b.Index)}
+	for _, v := range [][]byte{b.Volumes[0], a.Volumes[0], b.Volumes[1], a.Volumes[1], a.Volumes[2]} {
+		streams = append(streams, bytes.NewReader(v))
+	}
+	sets, err := par2.ParseSets(streams, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sets) != 2 {
+		t.Fatalf("%d sets, want 2", len(sets))
+	}
+	for i, want := range []struct {
+		name            string
+		slice, recovery int
+	}{{"a.rar", 512, 3}, {"b.rar", 1024, 2}} {
+		idx := sets[i]
+		if name := idx.Files[idx.RecoveryIDs[0]].Name; name != want.name || len(idx.Files) != 1 ||
+			int(idx.SliceSize) != want.slice || len(idx.Recovery) != want.recovery {
+			t.Errorf("set %d: file %q of %d, slice size %d, %d recovery slices; want %+v",
+				i, name, len(idx.Files), idx.SliceSize, len(idx.Recovery), want)
+		}
 	}
 }

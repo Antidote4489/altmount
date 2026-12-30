@@ -2,6 +2,7 @@ package par2repair
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/md5"
 	"errors"
@@ -127,12 +128,7 @@ func Resolve(
 		}
 	}
 
-	idx, files, err := planSet(ctx, fetch, store, par2Files, dead, cache, caps, log, progress)
-	if err != nil {
-		return nil, err
-	}
-
-	plan, err := BuildPlan(idx, files, caps)
+	idx, plan, err := planSet(ctx, fetch, store, par2Files, deadSegmentIDs, dead, cache, caps, log, progress)
 	if err != nil {
 		return nil, err
 	}
@@ -142,8 +138,9 @@ func Resolve(
 	return &Resolution{Plan: plan, Index: idx, Par2Files: par2Files}, nil
 }
 
-// planSet is the planning stage shared by both resolvers: parse the PAR2 set
-// and match/size every recovery-set member. It is minutes of article fetches
+// planSet is the planning stage shared by both resolvers: parse the PAR2 files,
+// match/size every member of the set to repair and build its plan. failing are the
+// articles that the repair was asked for, dead all that are known to be gone. It is minutes of article fetches
 // on a large release, so it reports progress in steps — one per PAR2 file
 // parsed, one per member matched — and logs each phase.
 func planSet(
@@ -151,12 +148,13 @@ func planSet(
 	fetch ArticleFetcher,
 	store *metapb.NzbStore,
 	par2Files []SetFile,
+	failing []string,
 	dead map[string]bool,
 	cache *articleCache,
 	caps Caps,
 	log *slog.Logger,
 	progress JobProgress,
-) (*par2.Index, []SetFile, error) {
+) (*par2.Index, *Plan, error) {
 	report := func(done, total int) {
 		if progress != nil {
 			progress(StagePlanning, done, total)
@@ -174,32 +172,143 @@ func planSet(
 		streams[i] = &planningStream{lazy: s.(*lazyFileReader), start: func() { report(i, len(par2Files)) }}
 	}
 
-	idx, err := par2.ParseIndexUntil(streams, recoveryEnough(store, par2Files, dead, caps))
+	ranker := newSetRanker(store, failing, dead)
+	sets, err := par2.ParseSets(streams, ranker.stopWhen(recoveryEnough(store, par2Files, dead, caps)))
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: parse PAR2 set: %v", ErrUnrepairable, err)
 	}
-	dropDeadRecovery(idx, par2Files, dead)
-	log.InfoContext(ctx, "PAR2 set parsed",
-		"members", len(idx.RecoveryIDs), "recovery_slices", len(idx.Recovery),
-		"slice_size", idx.SliceSize, "duration", time.Since(started).Round(time.Millisecond))
 
-	// Match recovery-set members to NzbStore entries and size their articles,
-	// one planning step per member.
-	started = time.Now()
-	total := len(par2Files) + len(idx.RecoveryIDs)
-	report(len(par2Files), total)
-	matched := 0
-	files, err := matchSetFiles(ctx, idx, store, dead, fetch, cache, func() {
-		matched++
-		report(len(par2Files)+matched, total)
-	})
-	if err != nil {
-		return nil, nil, err
+	// One job repairs one set. An NZB may hold several, and more than one can be
+	// damaged; the others get their turn when the resumed import asks for them.
+	var firstErr error
+	for _, idx := range ranker.candidates(sets) {
+		dropDeadRecovery(idx, par2Files, dead)
+		log.InfoContext(ctx, "PAR2 set parsed", "sets", len(sets),
+			"members", len(idx.RecoveryIDs), "recovery_slices", len(idx.Recovery),
+			"slice_size", idx.SliceSize, "duration", time.Since(started).Round(time.Millisecond))
+
+		// Match recovery-set members to NzbStore entries and size their articles,
+		// one planning step per member.
+		matching := time.Now()
+		total := len(par2Files) + len(idx.RecoveryIDs)
+		report(len(par2Files), total)
+		matched := 0
+		files, err := matchSetFiles(ctx, idx, store, dead, fetch, cache, func() {
+			matched++
+			report(len(par2Files)+matched, total)
+		})
+		var plan *Plan
+		if err == nil {
+			log.InfoContext(ctx, "Recovery-set members matched",
+				"files", len(files), "duration", time.Since(matching).Round(time.Millisecond))
+			report(total, total)
+			plan, err = BuildPlan(idx, files, caps)
+		}
+		if err == nil {
+			return idx, plan, nil
+		}
+		if ctx.Err() != nil {
+			return nil, nil, err
+		}
+		// A set that is damaged but cannot be repaired says more than one that is
+		// intact.
+		if firstErr == nil || errors.Is(firstErr, ErrNothingToRepair) {
+			firstErr = err
+		}
 	}
-	log.InfoContext(ctx, "Recovery-set members matched",
-		"files", len(files), "duration", time.Since(started).Round(time.Millisecond))
-	report(total, total)
-	return idx, files, nil
+	return nil, nil, firstErr
+}
+
+// setRanker tells which of several PAR2 sets a repair is about, by the names of the
+// files that they protect.
+type setRanker struct {
+	names   []string // subjects of the content files
+	failing []bool   // holds an article that the repair was asked for
+	dead    []bool   // holds a dead article
+}
+
+func newSetRanker(store *metapb.NzbStore, failing []string, dead map[string]bool) *setRanker {
+	asked := make(map[string]bool, len(failing))
+	for _, id := range failing {
+		if id != "" {
+			asked[normalizeMsgID(id)] = true
+		}
+	}
+	r := &setRanker{}
+	for _, f := range store.Files {
+		has := func(ids map[string]bool) bool {
+			return slices.ContainsFunc(f.Segments, func(s *metapb.NzbSeg) bool { return ids[normalizeMsgID(s.Id)] })
+		}
+		r.names = append(r.names, f.Subject)
+		r.failing = append(r.failing, has(asked))
+		r.dead = append(r.dead, has(dead))
+	}
+	return r
+}
+
+// setRank counts the files of a set by what is known about them.
+type setRank struct{ failing, dead, named int }
+
+func (r *setRanker) rank(idx *par2.Index) (rank setRank) {
+	for _, id := range idx.RecoveryIDs {
+		name := idx.Files[id].Name
+		if name == "" {
+			continue
+		}
+		for i, subject := range r.names {
+			if !strings.Contains(subject, name) {
+				continue
+			}
+			rank.named++
+			if r.failing[i] {
+				rank.failing++
+			}
+			if r.dead[i] {
+				rank.dead++
+			}
+			break
+		}
+	}
+	return rank
+}
+
+// candidates returns the sets to try, best first. If one protects what the repair
+// was asked for, it is the only one: repairing another would send the import back
+// here for the same article.
+func (r *setRanker) candidates(sets []*par2.Index) []*par2.Index {
+	if len(sets) < 2 {
+		return sets
+	}
+	ranks := make(map[*par2.Index]setRank, len(sets))
+	for _, idx := range sets {
+		ranks[idx] = r.rank(idx)
+	}
+	sorted := slices.Clone(sets)
+	slices.SortStableFunc(sorted, func(a, b *par2.Index) int {
+		x, y := ranks[a], ranks[b]
+		return cmp.Or(cmp.Compare(y.failing, x.failing), cmp.Compare(y.dead, x.dead),
+			cmp.Compare(y.named, x.named), cmp.Compare(len(b.Recovery), len(a.Recovery)))
+	})
+	if ranks[sorted[0]].failing > 0 {
+		return sorted[:1]
+	}
+	return sorted
+}
+
+// stopWhen limits enough to the set that will be repaired. Obfuscated names do not
+// tell which one that is, so then only a lone set can end the parse.
+func (r *setRanker) stopWhen(enough func(*par2.Index) bool) func([]*par2.Index) bool {
+	if enough == nil {
+		return nil
+	}
+	return func(sets []*par2.Index) bool {
+		best := r.candidates(sets)[0]
+		if !enough(best) {
+			return false
+		}
+		rank := r.rank(best)
+		return rank.failing > 0 || len(sets) == 1 && (rank.dead > 0 || rank.named == 0)
+	}
 }
 
 // planningStream reports the moment parsing first touches its PAR2 file, so

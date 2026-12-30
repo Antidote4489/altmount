@@ -125,12 +125,7 @@ func ResolveFromNzb(
 		return nil, err
 	}
 
-	idx, files, err := planSet(ctx, fetch, store, par2Files, dead, cache, caps, log, progress)
-	if err != nil {
-		return nil, err
-	}
-
-	plan, err := BuildPlan(idx, files, caps)
+	idx, plan, err := planSet(ctx, fetch, store, par2Files, deadSegmentIDs, dead, cache, caps, log, progress)
 	if err != nil {
 		return nil, err
 	}

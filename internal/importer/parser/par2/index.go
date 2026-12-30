@@ -65,55 +65,110 @@ const maxMetadataPacketBody = 64 << 20
 // skipped by scanning for the next packet magic. Recovery slice packets are
 // not hashed here — that would download every payload — so their refs carry
 // the packet MD5 for verification at fetch time instead.
+//
+// Streams of several sets give the first complete one; see ParseSets.
 func ParseIndex(streams []io.Reader) (*Index, error) {
-	return ParseIndexUntil(streams, nil)
+	sets, err := ParseSets(streams, nil)
+	if err != nil {
+		return nil, err
+	}
+	return sets[0], nil
 }
 
-// ParseIndexUntil is ParseIndex that stops opening streams once enough reports
-// the set is planable. enough is asked between streams, and only once idx has
-// complete metadata; nil reads every stream. A parse that stops early lists only
-// the recovery slices it has read.
-func ParseIndexUntil(streams []io.Reader, enough func(*Index) bool) (*Index, error) {
-	idx := &Index{
-		Files:       make(map[[16]byte]FileDescriptor),
-		SliceChecks: make(map[[16]byte][]SliceCheck),
-	}
-	var mainSeen bool
+// ParseSets is ParseIndex for streams that may belong to different PAR2 sets, as
+// in an NZB with more than one archive. It returns every set with complete
+// metadata, in the order they first appear, and at least one if err is nil.
+//
+// It stops opening streams once enough reports that one of the sets is planable.
+// enough is asked between streams, with the complete sets so far; nil reads every
+// stream. A parse that stops early lists only the recovery slices it has read.
+func ParseSets(streams []io.Reader, enough func([]*Index) bool) ([]*Index, error) {
+	c := &setCollector{byID: make(map[[16]byte]*setState)}
 
 	// A PAR2 set is routinely served from usenet, where individual recovery
 	// volumes may be unreachable. An unreadable stream contributes nothing but
 	// must not abort the parse: the remaining volumes still carry usable
 	// recovery slices, and dropping them turns a repairable release into a
-	// lost one. Only a set with no Main packet at all is fatal (checked below).
+	// lost one. Only having no complete set at all is fatal (checked below).
 	var streamErrs []string
-	seenExp := make(map[uint32]bool)
 	for fi, stream := range streams {
-		if err := parseIndexStream(stream, fi, idx, seenExp, &mainSeen); err != nil {
+		if err := parseIndexStream(stream, fi, c); err != nil {
 			streamErrs = append(streamErrs, fmt.Sprintf("stream %d: %v", fi, err))
 		}
-		if enough != nil && fi < len(streams)-1 && mainSeen && validateIndex(idx) == nil && enough(idx) {
-			idx.Partial = true
-			break
+		if enough != nil && fi < len(streams)-1 {
+			if sets, _ := c.complete(); len(sets) > 0 && enough(sets) {
+				for _, idx := range sets {
+					idx.Partial = true
+				}
+				return sets, nil
+			}
 		}
 	}
 
-	if !mainSeen {
-		if len(streamErrs) > 0 {
-			return nil, fmt.Errorf("par2 index: no Main packet found (%s)", strings.Join(streamErrs, "; "))
-		}
-		return nil, fmt.Errorf("par2 index: no Main packet found")
+	sets, err := c.complete()
+	if len(sets) > 0 {
+		return sets, nil
 	}
-	if err := validateIndex(idx); err != nil {
+	if err != nil {
 		return nil, err
 	}
-	return idx, nil
+	if len(streamErrs) > 0 {
+		return nil, fmt.Errorf("par2 index: no Main packet found (%s)", strings.Join(streamErrs, "; "))
+	}
+	return nil, fmt.Errorf("par2 index: no Main packet found")
 }
 
-// parseIndexStream merges one stream's packets into idx. It returns an error
+// setState is one PAR2 set while its packets are being collected.
+type setState struct {
+	idx      *Index
+	mainSeen bool
+	seenExp  map[uint32]bool
+}
+
+// setCollector sorts packets by the set ID in their headers. Exponents repeat from
+// set to set, so packets of different sets must never be mixed.
+type setCollector struct {
+	byID  map[[16]byte]*setState
+	order []*setState
+}
+
+func (c *setCollector) set(id [16]byte) *setState {
+	s, ok := c.byID[id]
+	if !ok {
+		s = &setState{
+			idx: &Index{
+				Files:       make(map[[16]byte]FileDescriptor),
+				SliceChecks: make(map[[16]byte][]SliceCheck),
+			},
+			seenExp: make(map[uint32]bool),
+		}
+		c.byID[id] = s
+		c.order = append(c.order, s)
+	}
+	return s
+}
+
+// complete returns the sets whose metadata is complete, and what is wrong with the
+// first one that has a Main packet but is not.
+func (c *setCollector) complete() (sets []*Index, firstErr error) {
+	for _, s := range c.order {
+		if !s.mainSeen {
+			continue
+		}
+		if err := validateIndex(s.idx); err == nil {
+			sets = append(sets, s.idx)
+		} else if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return sets, firstErr
+}
+
+// parseIndexStream merges one stream's packets into c. It returns an error
 // only when the underlying reader fails; damaged packets are skipped by
 // resynchronising on the next packet magic, and a cleanly truncated tail ends
 // the stream silently.
-func parseIndexStream(stream io.Reader, fi int, idx *Index, seenExp map[uint32]bool, mainSeen *bool) error {
+func parseIndexStream(stream io.Reader, fi int, c *setCollector) error {
 	cr := &countingReader{r: stream}
 	var header [PacketHeaderSize]byte
 	for {
@@ -175,12 +230,12 @@ func parseIndexStream(stream io.Reader, fi int, idx *Index, seenExp map[uint32]b
 				}
 				return err
 			}
-			if !seenExp[exponent] {
-				seenExp[exponent] = true
+			if set := c.set([16]byte(header[32:48])); !set.seenExp[exponent] {
+				set.seenExp[exponent] = true
 				ref := RecoverySliceRef{Exponent: exponent, FileIndex: fi, BodyOffset: offset}
 				copy(ref.PacketMD5[:], header[16:32])
 				copy(ref.SetID[:], header[32:48])
-				idx.Recovery = append(idx.Recovery, ref)
+				set.idx.Recovery = append(set.idx.Recovery, ref)
 			}
 
 		case PacketTypePARMain, PacketTypeFileDesc, PacketTypeIFSC:
@@ -207,7 +262,7 @@ func parseIndexStream(stream io.Reader, fi int, idx *Index, seenExp map[uint32]b
 			if !bytes.Equal(sum.Sum(nil), header[16:32]) {
 				continue // damaged copy; another file carries this packet again
 			}
-			absorbMetadataPacket(packetType, header, body, idx, mainSeen)
+			absorbMetadataPacket(packetType, header, body, c.set([16]byte(header[32:48])))
 
 		default:
 			// Unknown packet (e.g. Creator): its content is unused, so it is
@@ -225,11 +280,12 @@ func parseIndexStream(stream io.Reader, fi int, idx *Index, seenExp map[uint32]b
 // absorbMetadataPacket dispatches one hash-verified metadata packet body. A
 // body the parsers reject despite the hash is a spec violation in the file
 // itself; the packet is dropped like a damaged one.
-func absorbMetadataPacket(packetType [16]byte, header [PacketHeaderSize]byte, body []byte, idx *Index, mainSeen *bool) {
+func absorbMetadataPacket(packetType [16]byte, header [PacketHeaderSize]byte, body []byte, set *setState) {
+	idx := set.idx
 	switch packetType {
 	case PacketTypePARMain:
 		if err := parseMainBody(bytes.NewReader(body), int64(len(body)), idx); err == nil {
-			*mainSeen = true
+			set.mainSeen = true
 		}
 	case PacketTypeFileDesc:
 		var h PacketHeader
