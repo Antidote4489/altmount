@@ -108,6 +108,7 @@ func insertMissingVolumes(n *nzbparser.Nzb) int {
 	sets := make(map[setKey]map[int]int) // volume number -> file index
 	var keys []setKey
 	var loose []int
+	strays := make(map[int][]int) // the same for sets too small to judge
 	hasPar2 := false
 	for i, f := range n.Files {
 		if fileinfo.IsPar2File(f.Filename) {
@@ -134,8 +135,12 @@ func insertMissingVolumes(n *nzbparser.Nzb) int {
 	}
 	for _, key := range keys {
 		if len(sets[key]) < minVolumeEvidence {
-			for _, i := range sets[key] {
-				loose = append(loose, i)
+			for num, i := range sets[key] {
+				if len(sets[key]) == 1 && key.scheme == rarname.SchemeRoll && num == 0 {
+					loose = append(loose, i) // a lone .rar has no number
+				} else {
+					strays[num] = append(strays[num], i)
+				}
 			}
 		}
 	}
@@ -154,11 +159,6 @@ func insertMissingVolumes(n *nzbparser.Nzb) int {
 		slices.Sort(numbers)
 		slices.Sort(counts)
 		segments := counts[len(counts)/2]
-		// A file as long as a volume may be the missing one under another name,
-		// which PAR2 restores without a repair.
-		if segments == 0 || slices.ContainsFunc(loose, func(i int) bool { return len(n.Files[i].Segments) == segments }) {
-			continue
-		}
 		start := 1
 		if key.scheme == rarname.SchemeRoll {
 			start = 0
@@ -174,6 +174,13 @@ func insertMissingVolumes(n *nzbparser.Nzb) int {
 			continue // some sets go from .rar straight to .r01
 		}
 		if !gapWithinBounds(len(missing), last-start+1) {
+			continue
+		}
+		// A file as long as a volume may be the missing one under another name,
+		// which PAR2 restores without a repair. A volume with another number is not.
+		asLong := func(i int) bool { return len(n.Files[i].Segments) == segments }
+		if segments == 0 || slices.ContainsFunc(loose, asLong) ||
+			slices.ContainsFunc(missing, func(num int) bool { return slices.ContainsFunc(strays[num], asLong) }) {
 			continue
 		}
 		var sibling nzbparser.NzbFile

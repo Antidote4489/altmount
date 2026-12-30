@@ -86,6 +86,29 @@ func TestPrepareNzbInsertsMissingVolume(t *testing.T) {
 	}
 }
 
+// A volume of another set is as long as the missing one, but its number tells that
+// it is not the missing one under another name.
+func TestPrepareNzbInsertsMissingVolumeBesideSmallSet(t *testing.T) {
+	part := func(i int) string { return fmt.Sprintf("Rel.part%03d.rar", i) }
+	for _, tc := range []struct {
+		others []string
+		want   int
+	}{
+		{[]string{"Other.part001.rar"}, 5},
+		{[]string{"Other.rar", "Other.r00"}, 5},
+		{[]string{"Other.part003.rar"}, 0}, // may be the missing one
+		{[]string{"8f3a1c.rar"}, 0},        // no number
+	} {
+		n := volumeSet(part, 9, 3)
+		for _, name := range tc.others {
+			n.Files = append(n.Files, volumeFile(name, 5, 1000))
+		}
+		if got := PrepareNzb(n, true); got != tc.want {
+			t.Errorf("beside %v: inserted %d placeholders, want %d", tc.others, got, tc.want)
+		}
+	}
+}
+
 func TestPrepareNzbLeavesOtherReleasesAlone(t *testing.T) {
 	part := func(i int) string { return fmt.Sprintf("Rel.part%03d.rar", i) }
 	noPar2 := volumeSet(part, 9, 3)
