@@ -108,7 +108,7 @@ func insertMissingVolumes(n *nzbparser.Nzb) int {
 	sets := make(map[setKey]map[int]int) // volume number -> file index
 	var keys []setKey
 	var loose []int
-	strays := make(map[int][]int) // the same for sets too small to judge
+	strays := make(map[int][]int) // volume number -> file indexes, for sets too small to judge
 	hasPar2 := false
 	for i, f := range n.Files {
 		if fileinfo.IsPar2File(f.Filename) {
@@ -118,7 +118,13 @@ func insertMissingVolumes(n *nzbparser.Nzb) int {
 		base, isVolume := rarname.SetKey(f.Filename)
 		scheme, num, numbered := rarname.VolumeNumber(f.Filename)
 		if !isVolume || !numbered || scheme == rarname.SchemeNumeric && !threeDigitSuffix.MatchString(f.Filename) {
-			loose = append(loose, i)
+			// Too few to be known as RAR volumes (see restoreRarVolumeNames), but
+			// name.part235.jpg is numbered all the same.
+			if _, _, num, ok := rarname.PostedVolume(f.Filename); ok && !isVolume {
+				strays[num] = append(strays[num], i)
+			} else {
+				loose = append(loose, i)
+			}
 			continue
 		}
 		key := setKey{base, scheme}

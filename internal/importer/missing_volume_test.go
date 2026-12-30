@@ -36,11 +36,15 @@ func TestImportBattery_VolumeMissingFromNzb(t *testing.T) {
 	for name, tc := range map[string]struct {
 		par2Name string
 		partSize int
+		others   bool
 	}{
-		"PAR2 has the posted names": {"Rel.2024.part%03d.jpg", 4000},
-		"PAR2 has the RAR names":    {"Rel.2024.part%03d.rar", 4000},
+		"PAR2 has the posted names": {"Rel.2024.part%03d.jpg", 4000, false},
+		"PAR2 has the RAR names":    {"Rel.2024.part%03d.rar", 4000, false},
 		// Matched by content, which takes the first 16 KiB or the whole file.
-		"PAR2 has other names": {"original.part%03d.rar", 16000},
+		"PAR2 has other names": {"original.part%03d.rar", 16000, false},
+		// Volumes and PAR2 files of other releases are in the NZB too.
+		"beside other sets":              {"Rel.2024.part%03d.jpg", 4000, true},
+		"beside other sets, other names": {"original.part%03d.rar", 16000, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			par2Name, partSize := tc.par2Name, tc.partSize
@@ -77,6 +81,37 @@ func TestImportBattery_VolumeMissingFromNzb(t *testing.T) {
 			files = append(files, post("Rel.2024.par2", set.Index))
 			for i, v := range set.Volumes {
 				files = append(files, post(fmt.Sprintf("Rel.2024.vol%02d+01.par2", i), v))
+			}
+			if tc.others {
+				size := len(members[0].Content)
+				junk := func(seed byte) []byte {
+					data := make([]byte, size)
+					for i := range data {
+						data[i] = byte(i*7) ^ byte(i>>8) ^ seed
+					}
+					return data
+				}
+				// A set that cannot be unpacked, with PAR2 files that repair nothing here.
+				var second []par2gen.FileEntry
+				for i := 1; i <= 5; i++ {
+					e := par2gen.FileEntry{Name: fmt.Sprintf("Second.part%03d.jpg", i), Content: junk(byte(i))}
+					second = append(second, e)
+					files = append(files, post(e.Name, e.Content))
+				}
+				// A single volume of a release whose other files are not here at all. Its PAR2
+				// files are the largest, so they are read last.
+				stray := par2gen.FileEntry{Name: "Stray.part235.jpg", Content: junk(99)}
+				files = append(files, post(stray.Name, stray.Content))
+				for name, set := range map[string]par2gen.FullSet{
+					"Second": par2gen.BuildFull(512, second, 3),
+					"Stray":  par2gen.BuildFull(32768, []par2gen.FileEntry{stray, {Name: "Stray.part234.jpg", Content: junk(98)}}, 2),
+				} {
+					files = append(files, post(name+".par2", set.Index))
+					for i, v := range set.Volumes {
+						// Each volume repeats the metadata, as real ones do.
+						files = append(files, post(fmt.Sprintf("%s.vol%02d+01.par2", name, i), append(append([]byte{}, set.Index...), v...)))
+					}
+				}
 			}
 			path := nzbbuild.WriteTemp(t, nzbbuild.Build(files...), "archive")
 			run := func() error {

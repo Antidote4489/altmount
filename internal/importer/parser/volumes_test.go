@@ -98,6 +98,9 @@ func TestPrepareNzbInsertsMissingVolumeBesideSmallSet(t *testing.T) {
 		{[]string{"Other.rar", "Other.r00"}, 5},
 		{[]string{"Other.part003.rar"}, 0}, // may be the missing one
 		{[]string{"8f3a1c.rar"}, 0},        // no number
+		// Too few to be known as RAR, but numbered all the same.
+		{[]string{"Other.part235.jpg", "Third.part235.jpg", "Third.part236.jpg"}, 5},
+		{[]string{"Other.part003.jpg"}, 0},
 	} {
 		n := volumeSet(part, 9, 3)
 		for _, name := range tc.others {
