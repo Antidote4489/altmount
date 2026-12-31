@@ -734,12 +734,20 @@ type ImportConfig struct {
 	AllowPartialArchives *bool `yaml:"allow_partial_archives" mapstructure:"allow_partial_archives" json:"allow_partial_archives,omitempty"`
 	// MaxUnpackSizeMB and MaxUnpackVideoSizeMB limit the compressed archive members
 	// that are imported, to be unpacked when opened. nil uses the default (2048 and
-	// 400), 0 imports none; at most 4095.
+	// 5120), 0 imports none; at most 65536.
 	MaxUnpackSizeMB      *int `yaml:"max_unpack_size_mb" mapstructure:"max_unpack_size_mb" json:"max_unpack_size_mb,omitempty"`
 	MaxUnpackVideoSizeMB *int `yaml:"max_unpack_video_size_mb" mapstructure:"max_unpack_video_size_mb" json:"max_unpack_video_size_mb,omitempty"`
 	// UnpackCacheSizeMB limits the disk space for unpacked archive members. nil uses
 	// the default (4096). A single larger file is still kept.
-	UnpackCacheSizeMB        *int  `yaml:"unpack_cache_size_mb" mapstructure:"unpack_cache_size_mb" json:"unpack_cache_size_mb,omitempty"`
+	UnpackCacheSizeMB *int `yaml:"unpack_cache_size_mb" mapstructure:"unpack_cache_size_mb" json:"unpack_cache_size_mb,omitempty"`
+	// RestartPointDistanceMB is how far apart the points are from which a compressed
+	// RAR5 file can be read without unpacking all of it. nil uses the default (64), 0
+	// turns them off; otherwise 4 to 1024.
+	RestartPointDistanceMB *int `yaml:"restart_point_distance_mb" mapstructure:"restart_point_distance_mb" json:"restart_point_distance_mb,omitempty"`
+	// CreateRestartPoints downloads imported compressed RAR5 videos once in the
+	// background to create their restart points. nil means true. Otherwise they are
+	// created when a file is opened for the first time.
+	CreateRestartPoints      *bool `yaml:"create_restart_points" mapstructure:"create_restart_points" json:"create_restart_points,omitempty"`
 	ExpandBlurayIso          *bool `yaml:"expand_bluray_iso" mapstructure:"expand_bluray_iso" json:"expand_bluray_iso,omitempty"`
 	RenameToNzbName          *bool `yaml:"rename_to_nzb_name" mapstructure:"rename_to_nzb_name" json:"rename_to_nzb_name,omitempty"`
 	FilterSampleFiles        *bool `yaml:"filter_sample_files" mapstructure:"filter_sample_files" json:"filter_sample_files,omitempty"`
@@ -1312,6 +1320,9 @@ func (c *Config) Validate() error {
 	}
 	if v := c.Import.UnpackCacheSizeMB; v != nil && *v < 1 {
 		return fmt.Errorf("import unpack_cache_size_mb must be at least 1")
+	}
+	if v := c.Import.RestartPointDistanceMB; v != nil && *v != 0 && (*v < 4 || *v > 1024) {
+		return fmt.Errorf("import restart_point_distance_mb must be between 4 and 1024, or 0 to turn restart points off")
 	}
 
 	if c.Import.ReadTimeoutSeconds <= 0 {

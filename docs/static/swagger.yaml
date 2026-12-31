@@ -520,6 +520,10 @@ definitions:
           StreamHeadroomConnections is nil when the reservation derives from pool
           size, and an explicit 0 when the operator has disabled it entirely.
         type: integer
+      create_restart_points:
+        type: boolean
+      restart_point_distance_mb:
+        type: integer
       unpack_cache_size_mb:
         type: integer
       watch_dir:
@@ -1823,7 +1827,7 @@ definitions:
         description: |-
           MaxUnpackSizeMB and MaxUnpackVideoSizeMB limit the compressed archive members
           that are imported, to be unpacked when opened. nil uses the default (2048 and
-          400), 0 imports none; at most 4095.
+          5120), 0 imports none; at most 65536.
         type: integer
       max_unpack_video_size_mb:
         type: integer
@@ -1856,6 +1860,18 @@ definitions:
           A nil pointer means "unset, use the default"; an explicit 0 disables the
           reservation. A plain int cannot express that difference, since YAML omits
           and YAML-zero both decode to 0.
+        type: integer
+      create_restart_points:
+        description: |-
+          CreateRestartPoints downloads imported compressed RAR5 videos once in the
+          background to create their restart points. nil means true. Otherwise they are
+          created when a file is opened for the first time.
+        type: boolean
+      restart_point_distance_mb:
+        description: |-
+          RestartPointDistanceMB is how far apart the points are from which a compressed
+          RAR5 file can be read without unpacking all of it. nil uses the default (64), 0
+          turns them off; otherwise 4 to 1024.
         type: integer
       unpack_cache_size_mb:
         description: |-

@@ -22,4 +22,7 @@ const (
 	UserAgentKey              = contextKey("userAgent")
 	MaxPrefetchKey            = contextKey("maxPrefetch")
 	SuppressStreamTrackingKey = contextKey("suppressStreamTracking")
+	// ImportPriorityKey (bool) makes an opened file download like an import, so that
+	// it does not take connections from playback.
+	ImportPriorityKey = contextKey("importPriority")
 )

@@ -2,6 +2,7 @@ package compressed
 
 import (
 	"bytes"
+	"encoding/binary"
 	"hash/crc32"
 	"io"
 	"os"
@@ -82,6 +83,35 @@ func TestRarHeaderRejects(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnsupported)
 	_, err = RarHeader(bytes.Repeat([]byte{0x74, 0x20, 0}, 500), 10, 10)
 	require.Error(t, err)
+}
+
+// Files above 4 GB have the upper half of their sizes in a separate field of RAR4.
+func TestRar4HeaderOfLargeFile(t *testing.T) {
+	const packed, size = 5<<30 + 7, 6<<30 + 9
+	header := func(flags uint16) []byte {
+		h := make([]byte, 32, 45)
+		h[2] = 0x74
+		binary.LittleEndian.PutUint16(h[3:], flags|0x8000|0x2) // has data, continues
+		binary.LittleEndian.PutUint32(h[7:], 1000)             // packed size of this part
+		binary.LittleEndian.PutUint32(h[11:], size&0xffffffff)
+		h[24], h[25] = 29, 0x33
+		h[26] = 5 // name length
+		if flags&0x100 != 0 {
+			h = append(h, 0, 0, 0, 0, size>>32, 0, 0, 0)
+		}
+		h = append(h, "a.mkv"...)
+		binary.LittleEndian.PutUint16(h[5:], uint16(len(h)))
+		return rar4Block(h, 0)
+	}
+	h, _, _ := rar4FileHeader(header(0x100), packed)
+	require.NotNil(t, h)
+	fh, err := parseHeader(h)
+	require.NoError(t, err)
+	require.EqualValues(t, packed, fh.PackedSize)
+	require.EqualValues(t, size, fh.UnPackedSize)
+
+	h, _, _ = rar4FileHeader(header(0), packed)
+	require.Nil(t, h, "no room for the packed size")
 }
 
 func TestDecodeLimits(t *testing.T) {

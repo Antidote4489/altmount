@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"io"
+	"math"
 	"slices"
 	"sync"
 
@@ -19,10 +20,10 @@ import (
 	metapb "github.com/kipsilabs/altmount/internal/metadata/proto"
 )
 
-// MaxFileSize is the largest file (packed or unpacked) that can be unpacked, as
-// RAR4 headers hold 32-bit sizes. The configured import limits are at most this;
-// they do not apply here, so that lowering them keeps imported files readable.
-const MaxFileSize = 4<<30 - 1
+// MaxFileSize is the largest file (packed or unpacked) that can be unpacked. The
+// configured import limits are at most this; they do not apply here, so that lowering
+// them keeps imported files readable.
+const MaxFileSize = 64 << 30
 
 // maxWindow limits the decoder's memory. A file can ask for up to 4 GB; RAR uses
 // 32 MB unless told otherwise.
@@ -105,12 +106,14 @@ func rar4FileHeader(h []byte, packedSize int64) (header []byte, splitBefore, spl
 	h = slices.Clone(h)
 	flags := binary.LittleEndian.Uint16(h[3:])
 	binary.LittleEndian.PutUint16(h[3:], flags&^(before|after))
-	binary.LittleEndian.PutUint32(h[7:], uint32(packedSize)) // at most MaxFileSize
+	binary.LittleEndian.PutUint32(h[7:], uint32(packedSize))
 	if flags&largeFlag != 0 {
 		if len(h) < 40 {
 			return nil, false, false
 		}
-		clear(h[32:36]) // high half of the packed size
+		binary.LittleEndian.PutUint32(h[32:], uint32(packedSize>>32))
+	} else if packedSize > math.MaxUint32 {
+		return nil, false, false
 	}
 	return append(slices.Clone(rar4Start), rar4Block(h, 0)...), flags&before != 0, flags&after != 0
 }

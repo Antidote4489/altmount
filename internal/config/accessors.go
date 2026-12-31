@@ -361,19 +361,19 @@ func (c *Config) GetImportAllowPartialArchives() bool {
 
 // MaxUnpackMB is the highest unpack limit that can be set: compressed.MaxFileSize,
 // which is not imported as it would link the RAR decoder into every user of config.
-const MaxUnpackMB = 4095
+const MaxUnpackMB = 64 << 10
 
 // UnpackLimits holds the largest compressed archive members, in bytes, that are
 // imported to be unpacked when opened.
 type UnpackLimits struct {
 	File  int64
-	Video int64 // lower by default, as playback has to wait for the whole video
+	Video int64
 }
 
 // GetImportUnpackLimits returns the limits for compressed archive members, by
-// default 2 GB and 400 MB for videos.
+// default 2 GB and 5 GB for videos.
 func (c *Config) GetImportUnpackLimits() UnpackLimits {
-	limits := UnpackLimits{File: 2048 << 20, Video: 400 << 20}
+	limits := UnpackLimits{File: 2048 << 20, Video: 5 << 30}
 	if v := c.Import.MaxUnpackSizeMB; v != nil {
 		limits.File = int64(*v) << 20
 	}
@@ -390,6 +390,21 @@ func (c *Config) GetImportUnpackCacheBytes() int64 {
 		return int64(*v) << 20
 	}
 	return 4096 << 20
+}
+
+// GetImportRestartPointDistance returns how many bytes lie between two restart points
+// of a compressed RAR5 file (default 64 MB). 0 means that they are not used.
+func (c *Config) GetImportRestartPointDistance() int64 {
+	if v := c.Import.RestartPointDistanceMB; v != nil {
+		return int64(*v) << 20
+	}
+	return 64 << 20
+}
+
+// GetImportCreateRestartPoints returns whether restart points are created right after
+// an import (default true).
+func (c *Config) GetImportCreateRestartPoints() bool {
+	return c.Import.CreateRestartPoints == nil || *c.Import.CreateRestartPoints
 }
 
 // GetHealthVerifyContent returns whether health checks should probe media

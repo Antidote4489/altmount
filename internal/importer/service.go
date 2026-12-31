@@ -262,6 +262,8 @@ type Service struct {
 	contentVerifyFS contentverify.Opener          // Optional: real NzbFilesystem, set post-construction to break the init-order cycle with nzbfilesystem
 	log             *slog.Logger
 
+	onImported func(ctx context.Context, paths []string) // Optional: see SetImportedFilesHook
+
 	// Runtime state
 	mu      sync.RWMutex
 	running bool
@@ -590,6 +592,14 @@ func (s *Service) SetRcloneClient(client any) {
 	} else {
 		s.log.InfoContext(s.ctx, "RClone client disabled")
 	}
+}
+
+// SetImportedFilesHook sets a function that gets the paths, folders or files, that each
+// finished import has written. It must not block.
+func (s *Service) SetImportedFilesHook(hook func(ctx context.Context, paths []string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.onImported = hook
 }
 
 // SetContentVerifyFilesystem wires the real serving-stack filesystem used to
@@ -1714,6 +1724,17 @@ func (s *Service) handleProcessingSuccess(ctx context.Context, item *database.Im
 	if s.broadcaster != nil {
 		s.broadcaster.NotifyComplete(int(item.ID), "completed")
 		s.broadcaster.BroadcastQueueChanged()
+	}
+
+	s.mu.RLock()
+	onImported := s.onImported
+	s.mu.RUnlock()
+	if onImported != nil {
+		paths := make([]string, len(writtenPaths))
+		for i, p := range writtenPaths {
+			paths[i] = strings.TrimPrefix(p, "DIR:")
+		}
+		onImported(ctx, paths)
 	}
 
 	s.log.InfoContext(ctx, "Successfully processed queue item", "queue_id", item.ID, "file", item.NzbPath)

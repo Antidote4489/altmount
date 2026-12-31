@@ -71,6 +71,8 @@ type MetadataRemoteFile struct {
 	repairEnqueuer   RepairEnqueuer           // Queues PAR2 repairs (nil = PAR2 repair disabled)
 	unpacker         Unpacker                 // Decodes compressed archive members (nil = cannot be opened)
 	unpackDir        string                   // Where unpacked archive members are kept
+	restartDir       string                   // Where restart points are kept ("" = not used)
+	restartQueue     chan string              // Imported paths that may need restart points
 	renameMu         sync.Mutex               // Mutex to protect rename operations from race conditions
 	deleteGuard      deleteGuard
 }
@@ -87,6 +89,12 @@ func (mrf *MetadataRemoteFile) SetPatchSource(ps PatchSource) {
 // boot, before the filesystem serves reads.
 func (mrf *MetadataRemoteFile) SetUnpacker(u Unpacker, dir string) {
 	mrf.unpacker, mrf.unpackDir = u, dir
+}
+
+// SetRestartPoints sets the folder for restart points, see restart_points.go. Call
+// during boot, before the filesystem serves reads.
+func (mrf *MetadataRemoteFile) SetRestartPoints(dir string) {
+	mrf.restartDir = dir
 }
 
 // SetRepairEnqueuer wires the PAR2 repair queue into both playback triggers:
@@ -138,6 +146,7 @@ func NewMetadataRemoteFile(
 		cacheSource:      cacheSource,
 		repairCoalescer:  repairCoalescer,
 		padRecorder:      newPadRecorder(metadataService, healthRepository, repairCoalescer),
+		restartQueue:     make(chan string, 4096),
 	}
 }
 
@@ -341,6 +350,10 @@ func (mrf *MetadataRemoteFile) OpenFile(ctx context.Context, name string) (bool,
 		suppressTracking: suppressTracking,
 		segmentStore:     mrf.resolveSegmentStore(),
 	}
+	if background, _ := ctx.Value(utils.ImportPriorityKey).(bool); background {
+		virtualFile.importPriority = true
+		virtualFile.segmentStore = nil // do not push out what is being watched
+	}
 
 	if fileMeta.Compression != nil {
 		f, err := newUnpackedFile(virtualFile, fileMeta.Compression, mrf.unpacker, mrf.unpackDir, mrf.configGetter().GetImportUnpackCacheBytes())
@@ -348,6 +361,7 @@ func (mrf *MetadataRemoteFile) OpenFile(ctx context.Context, name string) (bool,
 			virtualFile.Close()
 			return true, nil, err
 		}
+		f.pointsDir, f.pointsDistance = mrf.restartDir, mrf.configGetter().GetImportRestartPointDistance()
 		return true, f, nil
 	}
 	return true, virtualFile, nil
@@ -928,6 +942,7 @@ type MetadataVirtualFile struct {
 	// The caller owns OUT metrics and stream lifetime; streamID still attributes NNTP downloads.
 	suppressTracking bool
 	segmentStore     usenet.SegmentStore // optional segment cache
+	importPriority   bool                // download like an import, not like playback
 	segmentIndexOnce sync.Once           // guards lazy init of segmentIndex
 
 	// clipSpans is the lazily-built absolute byte-range + delta table for the
@@ -2247,6 +2262,14 @@ func (mvf *MetadataVirtualFile) suffixWindowStart() (int64, error) {
 	return start, err
 }
 
+// withLane lets background work yield to playback.
+func (mvf *MetadataVirtualFile) withLane() usenet.ReaderOption {
+	if mvf.importPriority {
+		return usenet.WithImportProfile(mvf.poolManager)
+	}
+	return usenet.WithSpeculativeBudget(mvf.poolManager.SpeculativeBudget())
+}
+
 // createUsenetReader creates a new usenet reader for the specified range using metadata segments
 func (mvf *MetadataVirtualFile) createUsenetReader(ctx context.Context, start, end int64) (io.ReadCloser, error) {
 	if len(mvf.meta.SegmentData) == 0 {
@@ -2317,7 +2340,7 @@ func (mvf *MetadataVirtualFile) createUsenetReader(ctx context.Context, start, e
 	ur, err := usenet.NewUsenetReader(ctx, mvf.poolManager.GetPool, rg, mvf.maxPrefetch, mvf.streamTracker, mvf.streamID, mvf.segmentStore,
 		usenet.WithHoleHooks(mvf.holeHooks()),
 		usenet.WithArticleDate(mvf.articleDate()),
-		usenet.WithSpeculativeBudget(mvf.poolManager.SpeculativeBudget()))
+		mvf.withLane())
 	if err != nil {
 		return nil, err
 	}
@@ -2448,7 +2471,7 @@ func (mvf *MetadataVirtualFile) createUsenetReaderFromSegments(ctx context.Conte
 
 	ur, err := usenet.NewUsenetReader(ctx, mvf.poolManager.GetPool, rg, mvf.maxPrefetch, mvf.streamTracker, mvf.streamID, mvf.segmentStore,
 		usenet.WithArticleDate(mvf.articleDate()),
-		usenet.WithSpeculativeBudget(mvf.poolManager.SpeculativeBudget()))
+		mvf.withLane())
 	if err != nil {
 		return nil, err
 	}

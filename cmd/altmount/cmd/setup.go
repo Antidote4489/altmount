@@ -138,7 +138,9 @@ func initializeFilesystem(
 		cacheSource,
 	)
 
-	metadataRemoteFile.SetUnpacker(compressed.Decode, filepath.Join(filepath.Dir(configGetter().Database.Path), "cache", "unpacked"))
+	cacheDir := filepath.Join(filepath.Dir(configGetter().Database.Path), "cache")
+	metadataRemoteFile.SetUnpacker(compressed.Decode, filepath.Join(cacheDir, "unpacked"))
+	metadataRemoteFile.SetRestartPoints(filepath.Join(cacheDir, "restart-points"))
 
 	// Serve PAR2-repaired article payloads on the hole read path, and queue
 	// repairs when playback hits missing articles.

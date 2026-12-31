@@ -123,16 +123,16 @@ func TestUnpackLimitsConfig(t *testing.T) {
 	app := fiber.New()
 	app.Patch("/api/config/:section", s.handlePatchConfigSection)
 
-	defaults := config.UnpackLimits{File: 2 << 30, Video: 400 << 20}
+	defaults := config.UnpackLimits{File: 2 << 30, Video: 5 << 30}
 	require.Equal(t, defaults, manager.GetConfig().GetImportUnpackLimits())
-	set := config.UnpackLimits{File: 4095 << 20, Video: 0}
+	set := config.UnpackLimits{File: 64 << 30, Video: 0}
 	for _, tc := range []struct {
 		file, video string
 		ok          bool
 		want        config.UnpackLimits
 	}{
-		{"4095", "0", true, set},
-		{"4096", "0", false, set},
+		{"65536", "0", true, set},
+		{"65537", "0", false, set},
 		{"1", "-1", false, set},
 		{"null", "null", true, defaults}, // a cleared field
 	} {
@@ -171,5 +171,33 @@ func TestUnpackCacheSizeConfig(t *testing.T) {
 		result.Body.Close()
 		require.Equal(t, tc.status, result.StatusCode, tc.value)
 		require.Equal(t, tc.want, manager.GetConfig().GetImportUnpackCacheBytes())
+	}
+}
+
+func TestRestartPointConfig(t *testing.T) {
+	manager := config.NewManager(config.DefaultConfig(), filepath.Join(t.TempDir(), "config.yaml"))
+	s := &Server{configManager: manager}
+	app := fiber.New()
+	app.Patch("/config/:section", s.handlePatchConfigSection)
+	require.EqualValues(t, 64<<20, manager.GetConfig().GetImportRestartPointDistance())
+	require.True(t, manager.GetConfig().GetImportCreateRestartPoints())
+	for _, tc := range []struct {
+		body   string
+		status int
+		want   int64
+	}{
+		{`{"restart_point_distance_mb": 128, "create_restart_points": false}`, http.StatusOK, 128 << 20},
+		{`{"restart_point_distance_mb": 3}`, http.StatusBadRequest, 128 << 20},
+		{`{"restart_point_distance_mb": 1025}`, http.StatusBadRequest, 128 << 20},
+		{`{"restart_point_distance_mb": 0}`, http.StatusOK, 0},
+	} {
+		req := httptest.NewRequest(http.MethodPatch, "/config/import", strings.NewReader(`{"import":`+tc.body+`}`))
+		req.Header.Set("Content-Type", "application/json")
+		result, err := app.Test(req)
+		require.NoError(t, err)
+		result.Body.Close()
+		require.Equal(t, tc.status, result.StatusCode, tc.body)
+		require.Equal(t, tc.want, manager.GetConfig().GetImportRestartPointDistance())
+		require.False(t, manager.GetConfig().GetImportCreateRestartPoints())
 	}
 }

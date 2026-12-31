@@ -308,7 +308,7 @@ export function ImportConfigSection({
 									placeholder="2048"
 									readOnly={isReadOnly}
 									min={0}
-									max={4095}
+									max={65536}
 									onChange={(e) =>
 										handleInputChange(
 											"max_unpack_size_mb",
@@ -318,7 +318,7 @@ export function ImportConfigSection({
 								/>
 								<p className="label min-w-0 max-w-full whitespace-normal break-words text-[11px] text-base-content/50">
 									Largest compressed file in a RAR or ZIP archive to import. It is unpacked to disk
-									when opened. Default: 2048, at most 4095. 0 imports none.
+									when opened. Default: 2048, at most 65536. 0 imports none.
 								</p>
 							</fieldset>
 
@@ -331,10 +331,10 @@ export function ImportConfigSection({
 									aria-label="Max Compressed Video Size (MB)"
 									className="input input-bordered w-full min-w-0 max-w-full bg-base-100 font-mono text-sm"
 									value={formData.max_unpack_video_size_mb ?? ""}
-									placeholder="400"
+									placeholder="5120"
 									readOnly={isReadOnly}
 									min={0}
-									max={4095}
+									max={65536}
 									onChange={(e) =>
 										handleInputChange(
 											"max_unpack_video_size_mb",
@@ -343,9 +343,10 @@ export function ImportConfigSection({
 									}
 								/>
 								<p className="label min-w-0 max-w-full whitespace-normal break-words text-[11px] text-base-content/50">
-									The same limit for videos. Playback only starts once the whole video is downloaded
-									and unpacked. Default: 400, at most 4095. 0 imports none. Larger videos are left
-									out and the rest of the archive is imported, but downloads from ARRs fail.
+									The same limit for videos. Without restart points, playback only starts once the
+									whole video is downloaded and unpacked. Default: 5120, at most 65536. 0 imports
+									none. Larger videos are left out and the rest of the archive is imported, but
+									downloads from ARRs fail.
 								</p>
 							</fieldset>
 
@@ -371,11 +372,58 @@ export function ImportConfigSection({
 									open, or larger than the cache, can take more. Default: 4096.
 								</p>
 							</fieldset>
+
+							<fieldset className="fieldset min-w-0">
+								<legend className="fieldset-legend font-semibold">
+									Restart Point Distance (MB)
+								</legend>
+								<input
+									type="number"
+									aria-label="Restart Point Distance (MB)"
+									className="input input-bordered w-full min-w-0 max-w-full bg-base-100 font-mono text-sm"
+									value={formData.restart_point_distance_mb ?? ""}
+									placeholder="64"
+									readOnly={isReadOnly}
+									min={0}
+									max={1024}
+									onChange={(e) =>
+										handleInputChange(
+											"restart_point_distance_mb",
+											e.target.value === "" ? null : Math.trunc(Number(e.target.value)),
+										)
+									}
+								/>
+								<p className="label min-w-0 max-w-full whitespace-normal break-words text-[11px] text-base-content/50">
+									Once unpacked, larger compressed RAR5 files are read from restart points this far
+									apart, without downloading them in full again. Less makes jumps faster, but takes
+									more disk space. Applies to new restart points. Default: 64, from 4 to 1024. 0
+									turns them off.
+								</p>
+							</fieldset>
 						</div>
 
 						<div className="divider my-1 text-base-content/70" />
 
 						<div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2">
+							<label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-base-300/60 bg-base-100/40 p-4">
+								<input
+									type="checkbox"
+									className="toggle toggle-primary toggle-sm mt-0.5 shrink-0"
+									checked={formData.create_restart_points ?? true}
+									disabled={isReadOnly || formData.restart_point_distance_mb === 0}
+									onChange={(e) => handleInputChange("create_restart_points", e.target.checked)}
+								/>
+								<div className="min-w-0">
+									<span className="block break-words font-bold text-xs">
+										Create Restart Points After Import
+									</span>
+									<span className="mt-0.5 block break-words text-[11px] text-base-content/50 leading-snug">
+										Download compressed RAR5 videos once in full after their import, so that they
+										start quickly. If off, this happens when a video is opened for the first time.
+									</span>
+								</div>
+							</label>
+
 							<label className="flex min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-base-300/60 bg-base-100/40 p-4">
 								<input
 									type="checkbox"

@@ -129,6 +129,7 @@ type packedReader struct {
 	err      error // download error, as opposed to bad packed bytes
 	lastRead time.Time
 	left     time.Duration // of the decoder's time
+	large    bool // reads need not be small, as the decoder cannot run programs
 }
 
 func (r *packedReader) Read(p []byte) (int, error) {
@@ -153,7 +154,10 @@ func (r *packedReader) Read(p []byte) (int, error) {
 			return 0, err
 		}
 	}
-	n := copy(p[:min(len(p), decodeChunk)], r.rest)
+	if !r.large {
+		p = p[:min(len(p), decodeChunk)]
+	}
+	n := copy(p, r.rest)
 	r.rest = r.rest[n:]
 	return n, nil
 }
@@ -183,9 +187,28 @@ type unpackedFile struct {
 	tracker     StreamTracker // nil when the stream is not tracked
 	streamID    string
 
-	mu   sync.Mutex // guards the fields below
-	pos  int64
-	data *unpackedData
+	pointsDir      string // where restart points are kept, "" if they are not used
+	pointsDistance int64  // 0 if they are not used
+
+	mu     sync.Mutex // guards the fields below
+	pos    int64
+	data   *unpackedData
+	points *pointsReader // nil if the file has no restart points
+	looked bool          // for restart points
+}
+
+// contentKey ignores everything that does not change the unpacked bytes.
+func contentKey(m *metapb.FileMetadata) (unpackKey, error) {
+	source, err := proto.MarshalOptions{Deterministic: true}.Marshal(&metapb.FileMetadata{
+		FileSize:      m.FileSize,
+		Encryption:    m.Encryption,
+		AesKey:        m.AesKey,
+		AesIv:         m.AesIv,
+		SegmentData:   m.SegmentData,
+		NestedSources: m.NestedSources,
+		Compression:   m.Compression,
+	})
+	return sha256.Sum256(source), err
 }
 
 func newUnpackedFile(packed *MetadataVirtualFile, c *metapb.Compression, decode Unpacker, dir string, cacheBytes int64) (*unpackedFile, error) {
@@ -199,7 +222,8 @@ func newUnpackedFile(packed *MetadataVirtualFile, c *metapb.Compression, decode 
 		cacheBytes:          cacheBytes,
 		streamID:            packed.streamID,
 	}
-	source, err := proto.MarshalOptions{Deterministic: true}.Marshal(&metapb.FileMetadata{
+	var err error
+	f.key, err = contentKey(&metapb.FileMetadata{
 		FileSize:      f.size,
 		Encryption:    packed.meta.Encryption,
 		AesKey:        packed.meta.AesKey,
@@ -211,7 +235,6 @@ func newUnpackedFile(packed *MetadataVirtualFile, c *metapb.Compression, decode 
 	if err != nil {
 		return nil, err
 	}
-	f.key = sha256.Sum256(source)
 	if packed.streamTracker != nil {
 		if !packed.suppressTracking && packed.streamID != "" {
 			f.tracker = packed.streamTracker
@@ -300,25 +323,34 @@ func (f *unpackedFile) unpack() (any, error) {
 }
 
 func (f *unpackedFile) unpackToDisk() (data *unpackedData, src *packedReader, err error) {
-	limit := maxDecodeTime + time.Duration(f.size/minDecodeSpeed)*time.Second
-	src = &packedReader{ctx: f.ctx, r: f.MetadataVirtualFile, buf: make([]byte, 64<<10), lastRead: time.Now(), left: limit}
 	if err := os.MkdirAll(f.dir, 0o700); err != nil {
-		return nil, src, err
+		return nil, &packedReader{}, err
 	}
 	file, err := os.CreateTemp(f.dir, "unpacked-*")
 	if err != nil {
-		return nil, src, err
+		return nil, &packedReader{}, err
 	}
 	os.Remove(file.Name())
 	data = &unpackedData{File: file, size: f.size, refs: 1}
-	if _, err = f.MetadataVirtualFile.Seek(0, io.SeekStart); err == nil {
-		err = f.decode(f.compression, f.size, src, file)
-	}
-	if err != nil {
+	if src, err = f.decodeTo(file); err != nil {
 		data.release()
 		return nil, src, err
 	}
 	return data, src, nil
+}
+
+// decodeTo unpacks the whole file to w and saves restart points on the way.
+func (f *unpackedFile) decodeTo(w io.Writer) (src *packedReader, err error) {
+	limit := maxDecodeTime + time.Duration(f.size/minDecodeSpeed)*time.Second
+	src = &packedReader{ctx: f.ctx, r: f.MetadataVirtualFile, buf: make([]byte, 64<<10), lastRead: time.Now(), left: limit}
+	if _, err = f.MetadataVirtualFile.Seek(0, io.SeekStart); err != nil {
+		return src, err
+	}
+	if file, ok := f.restartable(); ok {
+		src.large = true
+		return src, f.unpackWithPoints(file, src, w)
+	}
+	return src, f.decode(f.compression, f.size, src, w)
 }
 
 // served reports n bytes sent from offset off to the stream statistics.
@@ -330,21 +362,16 @@ func (f *unpackedFile) served(off int64, n int) {
 }
 
 // UnpacksOnRead tells callers that the first read fetches the whole file.
-func (f *unpackedFile) UnpacksOnRead() bool { return true }
+func (f *unpackedFile) UnpacksOnRead() bool { return f.openPoints() == nil }
 
 func (f *unpackedFile) Read(p []byte) (int, error) {
-	data, err := f.load(f.ctx)
-	if err != nil || len(p) == 0 {
-		return 0, err
-	}
+	f.mu.Lock()
+	pos := f.pos
+	f.mu.Unlock()
+	n, err := f.ReadAtContext(f.ctx, p, pos)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.pos >= f.size {
-		return 0, io.EOF
-	}
-	n, err := f.readAt(data, p, f.pos)
-	f.served(f.pos, n)
-	f.pos += int64(n)
+	f.pos = pos + int64(n)
 	if n > 0 {
 		err = nil
 	}
@@ -359,11 +386,14 @@ func (f *unpackedFile) ReadAtContext(ctx context.Context, p []byte, off int64) (
 	if off < 0 {
 		return 0, ErrNegativeOffset
 	}
-	data, err := f.load(ctx)
-	if err != nil {
-		return 0, err
+	n, usable, err := f.readFromPoints(ctx, p, off)
+	if !usable {
+		var data *unpackedData
+		if data, err = f.load(ctx); err != nil {
+			return 0, err
+		}
+		n, err = f.readAt(data, p, off)
 	}
-	n, err := f.readAt(data, p, off)
 	f.served(off, n)
 	return n, err
 }
@@ -378,7 +408,8 @@ func (f *unpackedFile) readAt(data *unpackedData, p []byte, off int64) (int, err
 }
 
 func (f *unpackedFile) Close() error {
-	err := f.MetadataVirtualFile.Close() // stops load, too
+	err := f.MetadataVirtualFile.Close() // stops load and reads from points, too
+	f.closePoints()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.data != nil {

@@ -6441,6 +6441,12 @@
                     "description": "StreamHeadroomConnections is nil when the reservation derives from pool\nsize, and an explicit 0 when the operator has disabled it entirely.",
                     "type": "integer"
                 },
+                "create_restart_points": {
+                    "type": "boolean"
+                },
+                "restart_point_distance_mb": {
+                    "type": "integer"
+                },
                 "unpack_cache_size_mb": {
                     "type": "integer"
                 },
@@ -8290,7 +8296,7 @@
                     "type": "integer"
                 },
                 "max_unpack_size_mb": {
-                    "description": "MaxUnpackSizeMB and MaxUnpackVideoSizeMB limit the compressed archive members\nthat are imported, to be unpacked when opened. nil uses the default (2048 and\n400), 0 imports none; at most 4095.",
+                    "description": "MaxUnpackSizeMB and MaxUnpackVideoSizeMB limit the compressed archive members\nthat are imported, to be unpacked when opened. nil uses the default (2048 and\n5120), 0 imports none; at most 65536.",
                     "type": "integer"
                 },
                 "max_unpack_video_size_mb": {
@@ -8311,6 +8317,14 @@
                 },
                 "stream_headroom_connections": {
                     "description": "StreamHeadroomConnections is how many connections are held back from\nimport per active stream. On a saturated link those connections are slack\n— they are not converting into bytes — so handing them to playback costs\nlittle and measurably shortens stream latency. Past that point the pool\ncan no longer fill the link and import throughput really does fall.\n\nMeasured at 100 connections behind a 400 MB/s link: 8 is free (import\n358 vs 359 MB/s) and takes stream p50 190ms -\u003e 179ms; 32 costs ~13% import\nand takes p50 to 146ms and p99 245ms -\u003e 167ms. The right value depends on\nthe link rate and pool size, so it is a knob rather than a constant.\n0 disables the reservation entirely.\nA nil pointer means \"unset, use the default\"; an explicit 0 disables the\nreservation. A plain int cannot express that difference, since YAML omits\nand YAML-zero both decode to 0.",
+                    "type": "integer"
+                },
+                "create_restart_points": {
+                    "description": "CreateRestartPoints downloads imported compressed RAR5 videos once in the\nbackground to create their restart points. nil means true. Otherwise they are\ncreated when a file is opened for the first time.",
+                    "type": "boolean"
+                },
+                "restart_point_distance_mb": {
+                    "description": "RestartPointDistanceMB is how far apart the points are from which a compressed\nRAR5 file can be read without unpacking all of it. nil uses the default (64), 0\nturns them off; otherwise 4 to 1024.",
                     "type": "integer"
                 },
                 "unpack_cache_size_mb": {

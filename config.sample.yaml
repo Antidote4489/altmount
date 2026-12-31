@@ -182,9 +182,11 @@ import:
   segment_sample_percentage: 1 # Segments to sample during import-phase validation (RAR extraction, archive integrity) as a percentage 1-100; lower is faster (default: 1)
   # segment_check_timeout_seconds: 45 # Time limit for the import segment check (5-300, default: 45). A check that runs out of time with nothing missing among at least 64 checked segments passes on what it covered.
   # fail_fast_on_missing_articles: false # When health.acceptable_missing_segments_percentage is 0, fail an import as soon as the segment check finds a missing article in any file other than sidecars (.nfo, .sfv, images) and PAR2, instead of importing the undamaged files of a pack. A PAR2-repairable archive still defers for repair (default: false)
-  # max_unpack_size_mb: 2048 # Largest compressed file in a RAR or ZIP archive to import; it is unpacked to disk when opened (0-4095, 0 imports none, default: 2048)
-  # max_unpack_video_size_mb: 400 # The same limit for videos, whose playback has to wait for the whole file (0-4095, 0 imports none, default: 400)
+  # max_unpack_size_mb: 2048 # Largest compressed file in a RAR or ZIP archive to import; it is unpacked to disk when opened (0-65536, 0 imports none, default: 2048)
+  # max_unpack_video_size_mb: 5120 # The same limit for videos. Without restart points (see below), playback has to wait for the whole file (0-65536, 0 imports none, default: 5120)
   # unpack_cache_size_mb: 4096 # Disk space for unpacked files (at least 1, default: 4096). Files that are open, or larger than the cache, can take more
+  # restart_point_distance_mb: 64 # Compressed RAR5 files are read from restart points this far apart instead of being unpacked to disk each time (4-1024, 0 turns them off, default: 64). Less makes jumps faster, but takes more disk space
+  # create_restart_points: true # Download imported compressed RAR5 videos once in the background to create their restart points. If false, that happens when a video is opened for the first time (default: true)
   import_strategy: 'NONE' # Import strategy: NONE (direct import), SYMLINK (create symlinks), STRM (create .strm files)
   import_dir: '' # Import directory (required when import_strategy is SYMLINK or STRM, must be absolute path)
                  # Windows example: 'C:\Users\user\Videos'

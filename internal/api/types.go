@@ -172,6 +172,8 @@ type ImportAPIResponse struct {
 	MaxUnpackSizeMB             *int  `json:"max_unpack_size_mb,omitempty"`
 	MaxUnpackVideoSizeMB        *int  `json:"max_unpack_video_size_mb,omitempty"`
 	UnpackCacheSizeMB           *int  `json:"unpack_cache_size_mb,omitempty"`
+	RestartPointDistanceMB      *int  `json:"restart_point_distance_mb,omitempty"`
+	CreateRestartPoints         *bool `json:"create_restart_points,omitempty"`
 	RenameToNzbName             *bool `json:"rename_to_nzb_name,omitempty"`
 	FilterSampleFiles           *bool `json:"filter_sample_files,omitempty"`
 	VerifyContent               *bool `json:"verify_content,omitempty"`
@@ -615,6 +617,8 @@ func ToImportAPIResponse(importConfig config.ImportConfig) ImportAPIResponse {
 		MaxUnpackSizeMB:             importConfig.MaxUnpackSizeMB,
 		MaxUnpackVideoSizeMB:        importConfig.MaxUnpackVideoSizeMB,
 		UnpackCacheSizeMB:           importConfig.UnpackCacheSizeMB,
+		RestartPointDistanceMB:      importConfig.RestartPointDistanceMB,
+		CreateRestartPoints:         importConfig.CreateRestartPoints,
 		RenameToNzbName:             importConfig.RenameToNzbName,
 		FilterSampleFiles:           importConfig.FilterSampleFiles,
 		VerifyContent:               importConfig.VerifyContent,
