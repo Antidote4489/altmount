@@ -19,6 +19,7 @@ import (
 
 	"github.com/kipsilabs/altmount/internal/config"
 	"github.com/kipsilabs/altmount/internal/database"
+	sharedErrors "github.com/kipsilabs/altmount/internal/errors"
 	"github.com/kipsilabs/altmount/internal/importer/queue"
 	"github.com/kipsilabs/altmount/internal/importer/validation"
 )
@@ -188,6 +189,35 @@ func TestHandleFailure_FastFailInconclusiveSkipsDefinitiveFailureHandling(t *tes
 	exhausted, err := svc.database.Repository.GetQueueItem(ctx, item.ID)
 	require.NoError(t, err)
 	assert.Equal(t, database.QueueStatusFailed, exhausted.Status)
+}
+
+// Reading a RAR set can time out while the connections are busy. That must neither
+// fail the import at the first try nor count against the release.
+func TestHandleFailure_TimeoutIsRetried(t *testing.T) {
+	svc := newMoveToFailedTestService(t)
+	ctx := context.Background()
+	item := &database.ImportQueueItem{
+		NzbPath:    filepath.Join(t.TempDir(), "timeout.nzb"),
+		Status:     database.QueueStatusProcessing,
+		MaxRetries: 1,
+	}
+	require.NoError(t, os.WriteFile(item.NzbPath, []byte("<nzb/>"), 0644))
+	require.NoError(t, svc.database.Repository.AddToQueue(ctx, item))
+	timeout := errors.Join(sharedErrors.NewNonRetryableError("failed to iterate RAR archive \"a.rar\"",
+		fmt.Errorf("volume 3: %w", context.DeadlineExceeded)))
+
+	// postProcessor is nil: definitive failure handling would panic.
+	svc.HandleFailure(ctx, item, timeout)
+	got, err := svc.database.Repository.GetQueueItem(ctx, item.ID)
+	require.NoError(t, err)
+	assert.Equal(t, database.QueueStatusPending, got.Status)
+	assert.Contains(t, *got.ErrorMessage, "did not answer in time")
+
+	svc.HandleFailure(ctx, got, timeout)
+	got, err = svc.database.Repository.GetQueueItem(ctx, item.ID)
+	require.NoError(t, err)
+	assert.Equal(t, database.QueueStatusFailed, got.Status)
+	assert.FileExists(t, item.NzbPath, "kept for a manual retry")
 }
 
 func TestHandleFailure_ContentProbeInconclusiveSkipsDefinitiveFailureHandling(t *testing.T) {

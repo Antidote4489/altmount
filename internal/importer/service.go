@@ -1854,7 +1854,14 @@ func (s *Service) handleProcessingFailure(ctx context.Context, item *database.Im
 	}
 
 	errorMessage := processingErr.Error()
-	if errors.Is(processingErr, validation.ErrFastFailInconclusive) && item.RetryCount < item.MaxRetries {
+	// Articles that did not arrive in time, e.g. as the connections were busy, say
+	// nothing about the release either.
+	timedOut := errors.Is(processingErr, context.DeadlineExceeded)
+	if timedOut {
+		errorMessage = "the news server did not answer in time: " + errorMessage
+	}
+	inconclusive := timedOut || errors.Is(processingErr, validation.ErrFastFailInconclusive)
+	if inconclusive && item.RetryCount < item.MaxRetries {
 		// Keep the item claimed during backoff so another worker cannot retry
 		// immediately. Cancellation ends automatic retries.
 		delay := time.Second << min(max(item.RetryCount, 0), 5)
@@ -1887,9 +1894,9 @@ func (s *Service) handleProcessingFailure(ctx context.Context, item *database.Im
 			}
 		}
 	}
-	if errors.Is(processingErr, validation.ErrFastFailInconclusive) || errors.Is(processingErr, ErrContentProbeInconclusive) {
+	if inconclusive || errors.Is(processingErr, ErrContentProbeInconclusive) {
 		// The provider never produced a conclusive answer within the bounded
-		// retry budget of segment validation or of the content probe. Keep this
+		// retry budget of segment validation, the import or the content probe. Keep this
 		// distinct from a bad release: do not log an indexer failure,
 		// notify/blocklist in ARR, invoke fallback, or move the NZB away. The
 		// retained failed item can be retried manually once the provider is
