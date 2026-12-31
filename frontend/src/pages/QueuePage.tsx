@@ -59,6 +59,7 @@ import {
 import { useQueueStream } from "../hooks/useQueueStream";
 import { formatBytes, formatRelativeTime, truncateText } from "../lib/utils";
 import { type QueueItem, QueueStatus } from "../types/api";
+import { describeImportError } from "./HealthPage/components/par2RepairReason";
 
 type QueueFilter = "" | "pending" | "processing" | "waiting_repair" | "completed" | "failed";
 type QueueView = "list" | "import";
@@ -935,7 +936,10 @@ export function QueuePage() {
 																		{item.status === QueueStatus.FAILED && item.error_message ? (
 																			<div
 																				className="tooltip tooltip-top"
-																				data-tip={truncateText(item.error_message, 200)}
+																				data-tip={truncateText(
+																					describeImportError(item.error_message),
+																					500,
+																				)}
 																			>
 																				<div className="flex items-center gap-1">
 																					<StatusBadge status={item.status} />

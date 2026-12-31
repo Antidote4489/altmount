@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { memo, useState } from "react";
 import { formatBytes, formatRelativeTime, truncateText } from "../../lib/utils";
+import { describeImportError } from "../../pages/HealthPage/components/par2RepairReason";
 import { type QueueItem, QueueStatus } from "../../types/api";
 import { PathDisplay } from "../ui/PathDisplay";
 import { PeerBadge } from "../ui/PeerBadge";
@@ -202,7 +203,9 @@ export const QueueItemCard = memo(function QueueItemCard({
 					{item.status === QueueStatus.FAILED && item.error_message && (
 						<div className="alert alert-error px-3 py-2">
 							<AlertCircle className="h-4 w-4 shrink-0" />
-							<span className="text-xs">{truncateText(item.error_message, 100)}</span>
+							<span className="min-w-0 break-words text-xs" title={item.error_message}>
+								{truncateText(describeImportError(item.error_message), 500)}
+							</span>
 						</div>
 					)}
 				</div>

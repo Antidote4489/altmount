@@ -7,9 +7,11 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"math"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -321,10 +323,48 @@ func checkVolumeCoverage(ctx context.Context, log *slog.Logger, aggregatedFiles 
 		"coverage_percent", followedBytes*100/inputBytes,
 	)
 	return errors.NewNonRetryableError(
-		fmt.Sprintf("RAR archive %q is truncated: followed %d of %d volume bytes across %d of %d volumes",
-			mainRarFile, followedBytes, inputBytes, len(referenced), len(volumes)),
+		fmt.Sprintf("RAR archive %q is incomplete: only %d of its %d volumes can be read%s",
+			mainRarFile, len(referenced), len(volumes), missingVolumesNote(volumes)),
 		nil,
 	)
+}
+
+// missingVolumesNote names the volumes that the numbering of a set skips, or returns
+// "" if it skips none.
+func missingVolumesNote(volumes []parser.ParsedFile) string {
+	present := make(map[int]bool, len(volumes))
+	first, last := math.MaxInt, 0
+	for _, v := range volumes {
+		if _, num, ok := rarVolumeNumber(v.Filename); ok {
+			present[num] = true
+			first, last = min(first, num), max(last, num)
+		}
+	}
+	const maxNamed = 3
+	var named []string
+	missing := 0
+	// A set can only skip about as many volumes as it has: more means that the
+	// numbers are no volume numbers.
+	if last-first > 2*len(volumes) {
+		return ""
+	}
+	for num := first; num < last; num++ {
+		if !present[num] {
+			if missing++; missing <= maxNamed {
+				named = append(named, strconv.Itoa(num))
+			}
+		}
+	}
+	switch {
+	case missing == 0:
+		return ""
+	case missing == 1:
+		return fmt.Sprintf(", volume %s is missing", named[0])
+	case missing > maxNamed:
+		return fmt.Sprintf(", volumes %s and %d more are missing", strings.Join(named, ", "), missing-maxNamed)
+	default:
+		return fmt.Sprintf(", volumes %s are missing", strings.Join(named, ", "))
+	}
 }
 
 // contentCoverageMinPercent is the minimum fraction of a file's declared size that
@@ -373,7 +413,8 @@ func checkAnalyzedContentCoverage(ctx context.Context, log *slog.Logger, content
 			"coverage_percent", covered*100/expected,
 		)
 		return errors.NewNonRetryableError(
-			fmt.Sprintf("RAR file %q is incomplete: segments cover only %d of %d bytes", c.Filename, covered, expected),
+			fmt.Sprintf("RAR file %q is incomplete: the volumes hold only %.1f of its %.1f MB, so one or more are probably missing",
+				c.Filename, float64(covered)/1e6, float64(expected)/1e6),
 			nil,
 		)
 	}

@@ -194,7 +194,7 @@ func BuildPlan(idx *par2.Index, files []SetFile, caps Caps) (*Plan, error) {
 		}
 	}
 	if len(idx.Recovery) < k {
-		return nil, plan.outOfRecovery(nil, fmt.Sprintf("needs %d recovery slices, set has %d", k, len(idx.Recovery)))
+		return nil, plan.outOfRecovery(nil, fmt.Sprintf("needs %d recovery slices, set has %d, to rebuild %s", k, len(idx.Recovery), plan.damagedFiles(idx)))
 	}
 
 	// Choose the k lowest-exponent recovery slices plus up to planMargin
@@ -274,6 +274,22 @@ type RecoveryShortError struct {
 
 func (e *RecoveryShortError) Error() string {
 	return "par2repair: recovery rows ran out with PAR2 volumes unread: " + e.Reason
+}
+
+// damagedFiles names the first damaged file and counts the others.
+func (p *Plan) damagedFiles(idx *par2.Index) string {
+	if len(p.DeadArticles) == 0 {
+		return "unknown files"
+	}
+	files := map[int]bool{}
+	for _, a := range p.DeadArticles {
+		files[a.FileIdx] = true
+	}
+	name := fmt.Sprintf("%q", idx.Files[p.Files[p.DeadArticles[0].FileIdx].FileID].Name)
+	if len(files) > 1 {
+		return fmt.Sprintf("%s and %d more", name, len(files)-1)
+	}
+	return name
 }
 
 // outOfRecovery is the error for a repair with too few recovery rows: worth

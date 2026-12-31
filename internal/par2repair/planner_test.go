@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/kipsilabs/altmount/internal/importer/parser/par2"
@@ -151,6 +152,10 @@ func TestBuildPlanNotEnoughRecovery(t *testing.T) {
 	_, err := BuildPlan(idx, files, defaultCaps())
 	if !errors.Is(err, ErrUnrepairable) {
 		t.Fatalf("err = %v, want ErrUnrepairable", err)
+	}
+	// The frontend parses this, see par2RepairReason.ts.
+	if want := `needs 2 recovery slices, set has 1, to rebuild "a.rar"`; !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want it to say %s", err, want)
 	}
 }
 

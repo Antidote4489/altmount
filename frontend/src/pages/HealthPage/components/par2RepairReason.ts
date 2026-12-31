@@ -20,7 +20,12 @@ export interface RepairReason {
 	detail: string;
 }
 
-const PREFIXES = ["par2repair: unrepairable: ", "par2repair: ", "attempts exhausted: "];
+const PREFIXES = [
+	"PAR2 repair could not rebuild the missing articles: ",
+	"par2repair: unrepairable: ",
+	"par2repair: ",
+	"attempts exhausted: ",
+];
 
 function stripPrefixes(raw: string): { message: string; exhausted: boolean } {
 	let message = raw;
@@ -64,10 +69,12 @@ export function parseRepairReason(raw: string): RepairReason {
 	}
 
 	// Not enough redundancy posted with the release.
-	const slices = message.match(/needs (\d+) recovery slices, set has (\d+)/);
+	const slices = message.match(/needs (\d+) recovery slices, set has (\d+)(?:, to rebuild (.+))?/);
 	if (slices) {
+		const short = Number(slices[1]) - Number(slices[2]);
+		const damaged = slices[3] ? ` Damaged: ${slices[3]}.` : "";
 		return {
-			summary: `The release is damaged beyond what its PAR2 files can rebuild — ${slices[1]} recovery blocks are needed, but only ${slices[2]} were posted.`,
+			summary: `The release is damaged beyond what its PAR2 files can rebuild — ${short} recovery blocks are missing (${slices[1]} needed, ${slices[2]} available).${damaged}`,
 			hint: "Nothing can fix this locally. Replace the release from another indexer or source.",
 			detail: raw,
 		};
@@ -167,4 +174,10 @@ export function parseRepairReason(raw: string): RepairReason {
 	}
 
 	return { summary: message, detail: raw };
+}
+
+/** The error of a failed import in one text; anything but a repair error stays as it is. */
+export function describeImportError(raw: string): string {
+	const { summary, hint } = parseRepairReason(raw);
+	return hint ? `${summary} ${hint}` : summary;
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"testing"
 
 	"github.com/kipsilabs/altmount/internal/importer/parser"
@@ -108,4 +109,24 @@ func TestCheckAnalyzedContentCoverage(t *testing.T) {
 			t.Fatalf("expected nil, got %v", err)
 		}
 	})
+}
+
+func TestMissingVolumesNote(t *testing.T) {
+	for _, tc := range []struct {
+		absent []int
+		want   string
+	}{
+		{nil, ""},
+		{[]int{103}, ", volume 103 is missing"},
+		{[]int{3, 7}, ", volumes 3, 7 are missing"},
+		{[]int{3, 7, 8, 20, 21}, ", volumes 3, 7, 8 and 2 more are missing"},
+	} {
+		volumes := slices.DeleteFunc(makeVolumes("Movie", 230, 1), func(f parser.ParsedFile) bool {
+			_, num, _ := rarVolumeNumber(f.Filename)
+			return slices.Contains(tc.absent, num)
+		})
+		if got := missingVolumesNote(volumes); got != tc.want {
+			t.Errorf("without %v: %q, want %q", tc.absent, got, tc.want)
+		}
+	}
 }
