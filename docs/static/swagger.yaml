@@ -5203,8 +5203,8 @@ paths:
     delete:
       consumes:
       - application/json
-      description: Deletes multiple queue items by ID. Cannot delete items currently
-        being processed.
+      description: Deletes multiple queue items by ID. Items that are being
+        processed are skipped.
       parameters:
       - description: List of queue item IDs
         in: body
@@ -5226,10 +5226,6 @@ paths:
             $ref: '#/definitions/api.APIResponse'
         "400":
           description: Bad Request
-          schema:
-            $ref: '#/definitions/api.APIResponse'
-        "409":
-          description: Conflict
           schema:
             $ref: '#/definitions/api.APIResponse'
       security:

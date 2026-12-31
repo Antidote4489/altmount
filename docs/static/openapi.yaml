@@ -2720,8 +2720,8 @@ paths:
         - Queue
   /queue/bulk:
     delete:
-      description: Deletes multiple queue items by ID. Cannot delete items currently
-        being processed.
+      description: Deletes multiple queue items by ID. Items that are being
+        processed are skipped.
       requestBody:
         $ref: "#/components/requestBodies/Body2"
       responses:
@@ -2733,12 +2733,6 @@ paths:
                 $ref: "#/components/schemas/api.APIResponse"
         "400":
           description: Bad Request
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/api.APIResponse"
-        "409":
-          description: Conflict
           content:
             application/json:
               schema:

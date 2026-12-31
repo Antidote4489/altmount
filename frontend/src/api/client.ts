@@ -286,13 +286,16 @@ class APIClient {
 	}
 
 	async deleteBulkQueueItems(ids: number[]) {
-		return this.request<{ deleted_count: number; message: string }>("/queue/bulk", {
-			method: "DELETE",
-			headers: {
-				"Content-Type": "application/json",
+		return this.request<{ deleted_count: number; skipped_count: number; message: string }>(
+			"/queue/bulk",
+			{
+				method: "DELETE",
+				headers: {
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ ids }),
 			},
-			body: JSON.stringify({ ids }),
-		});
+		);
 	}
 
 	async restartBulkQueueItems(ids: number[]) {

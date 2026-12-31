@@ -615,74 +615,10 @@ func (r *Repository) RemoveFromHistoryByNzbID(ctx context.Context, nzbID int64) 
 	return rowsAffected, nil
 }
 
-// RemoveFromQueueBulk removes multiple items from the queue, excluding those currently being processed
+// RemoveFromQueueBulk removes multiple items from the queue, see
+// QueueRepository.RemoveFromQueueBulk.
 func (r *Repository) RemoveFromQueueBulk(ctx context.Context, ids []int64) (*BulkOperationResult, error) {
-	if len(ids) == 0 {
-		return &BulkOperationResult{}, nil
-	}
-
-	// Build placeholders for the IN clause
-	placeholders := make([]string, len(ids))
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-
-	// First, count how many items are currently processing
-	countQuery := fmt.Sprintf(`SELECT COUNT(*) FROM import_queue WHERE id IN (%s) AND status = ?`, strings.Join(placeholders, ","))
-	countArgs := append(args, QueueStatusProcessing)
-
-	var processingCount int64
-	err := r.db.QueryRowContext(ctx, countQuery, countArgs...).Scan(&processingCount)
-	if err != nil {
-		return nil, fmt.Errorf("failed to count processing items: %w", err)
-	}
-
-	// If there are processing items, return error
-	if processingCount > 0 {
-		return &BulkOperationResult{
-			DeletedCount:    0,
-			ProcessingCount: int(processingCount),
-		}, fmt.Errorf("cannot delete %d items that are currently being processed", processingCount)
-	}
-
-	// The history copies and the queue rows go together, in one transaction:
-	// a half-applied delete either resurrects the job in the SABnzbd history
-	// view or drops history with no queue cleanup to match (issue #586).
-	historyQuery := fmt.Sprintf(
-		`DELETE FROM import_history WHERE nzb_id IN (SELECT id FROM import_queue WHERE id IN (%s) AND status != ?)`,
-		strings.Join(placeholders, ","))
-	deleteQuery := fmt.Sprintf(`DELETE FROM import_queue WHERE id IN (%s) AND status != ?`, strings.Join(placeholders, ","))
-
-	txArgs := make([]any, 0, len(args)+1)
-	txArgs = append(txArgs, args...)
-	txArgs = append(txArgs, QueueStatusProcessing)
-
-	var rowsAffected int64
-	if err := r.WithTransaction(ctx, func(tx *Repository) error {
-		if _, err := tx.db.ExecContext(ctx, historyQuery, txArgs...); err != nil {
-			return fmt.Errorf("failed to remove import history for queue items: %w", err)
-		}
-
-		result, err := tx.db.ExecContext(ctx, deleteQuery, txArgs...)
-		if err != nil {
-			return fmt.Errorf("failed to remove items from queue: %w", err)
-		}
-
-		rowsAffected, err = result.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("failed to get rows affected: %w", err)
-		}
-		return nil
-	}); err != nil {
-		return nil, err
-	}
-
-	return &BulkOperationResult{
-		DeletedCount:    int(rowsAffected),
-		ProcessingCount: 0,
-	}, nil
+	return (&QueueRepository{db: r.db, dialect: r.dialect}).RemoveFromQueueBulk(ctx, ids)
 }
 
 // RestartQueueItemsBulk resets multiple queue items to pending status for reprocessing

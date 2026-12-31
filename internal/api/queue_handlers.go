@@ -540,14 +540,13 @@ func (s *Server) handleClearPendingQueue(c *fiber.Ctx) error {
 // handleDeleteQueueBulk handles DELETE /api/queue/bulk
 //
 //	@Summary		Bulk delete queue items
-//	@Description	Deletes multiple queue items by ID. Cannot delete items currently being processed.
+//	@Description	Deletes multiple queue items by ID. Items that are being processed are skipped.
 //	@Tags			Queue
 //	@Accept			json
 //	@Produce		json
 //	@Param			body	body		object{ids=[]int}	true	"List of queue item IDs"
 //	@Success		200		{object}	APIResponse
 //	@Failure		400		{object}	APIResponse
-//	@Failure		409		{object}	APIResponse
 //	@Security		BearerAuth
 //	@Router			/queue/bulk [delete]
 func (s *Server) handleDeleteQueueBulk(c *fiber.Ctx) error {
@@ -565,14 +564,9 @@ func (s *Server) handleDeleteQueueBulk(c *fiber.Ctx) error {
 		return RespondBadRequest(c, "No IDs provided", "At least one ID is required")
 	}
 
-	// Remove from queue in bulk (this will check for processing items)
+	// Items that are being processed are skipped
 	result, err := s.queueRepo.RemoveFromQueueBulk(c.Context(), request.IDs)
 	if err != nil {
-		// Check if the error is about processing items
-		if result != nil && result.ProcessingCount > 0 {
-			return RespondConflict(c, "Cannot delete items currently being processed", fmt.Sprintf("%d items are currently being processed", result.ProcessingCount))
-		}
-
 		return RespondInternalError(c, "Failed to delete queue items", err.Error())
 	}
 
@@ -584,6 +578,7 @@ func (s *Server) handleDeleteQueueBulk(c *fiber.Ctx) error {
 
 	return RespondSuccess(c, fiber.Map{
 		"deleted_count": result.DeletedCount,
+		"skipped_count": result.ProcessingCount,
 		"message":       fmt.Sprintf("Successfully deleted %d queue items", result.DeletedCount),
 	})
 }

@@ -362,10 +362,22 @@ export function QueuePage() {
 		);
 		if (confirmed) {
 			try {
-				await deleteBulk.mutateAsync(Array.from(selectedItems));
+				const result = await deleteBulk.mutateAsync(Array.from(selectedItems));
 				setSelectedItems(new Set());
+				if (result.skipped_count > 0) {
+					showToast({
+						type: "warning",
+						title: "Some items were skipped",
+						message: `Deleted ${result.deleted_count}, skipped ${result.skipped_count} still being processed.`,
+					});
+				}
 			} catch (error) {
 				console.error("Failed to delete selected items:", error);
+				showToast({
+					type: "error",
+					title: "Delete failed",
+					message: error instanceof Error ? error.message : "The selected items were not deleted",
+				});
 			}
 		}
 	};

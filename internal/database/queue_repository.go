@@ -64,7 +64,8 @@ func (r *QueueRepository) RemoveFromQueue(ctx context.Context, id int64) error {
 	})
 }
 
-// RemoveFromQueueBulk removes multiple items from the queue in bulk
+// RemoveFromQueueBulk removes multiple items from the queue in bulk. Items that are
+// being processed are skipped and counted in the result.
 func (r *QueueRepository) RemoveFromQueueBulk(ctx context.Context, ids []int64) (*BulkOperationResult, error) {
 	if len(ids) == 0 {
 		return &BulkOperationResult{}, nil
@@ -153,15 +154,8 @@ func (r *QueueRepository) RemoveFromQueueBulk(ctx context.Context, ids []int64) 
 	})
 
 	if err != nil {
-		return result, err
+		return nil, err
 	}
-
-	// If we couldn't delete some items because they were processing, return an error
-	// so the API handler knows to return a conflict status
-	if result.ProcessingCount > 0 {
-		return result, fmt.Errorf("%d items were in processing status and could not be deleted", result.ProcessingCount)
-	}
-
 	return result, nil
 }
 
