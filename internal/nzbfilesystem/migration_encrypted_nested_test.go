@@ -57,7 +57,7 @@ func plainPattern(n int) []byte {
 }
 
 // serveBytes splits payload across n segments of segSize and teaches the
-// fakepool to serve each one under its canonical message-ID.
+// fakepool to serve each one under its own message-ID.
 func serveBytes(fp *fakepool.Client, payload []byte, segSize int) []*metapb.SegmentData {
 	var segs []*metapb.SegmentData
 	for i := 0; i*segSize < len(payload); i++ {
@@ -66,7 +66,8 @@ func serveBytes(fp *fakepool.Client, payload []byte, segSize int) []*metapb.Segm
 			end = len(payload)
 		}
 		chunk := payload[i*segSize : end]
-		id := segments.MessageID(i)
+		// Not the ID that other tests use: a download still running there would be joined.
+		id := "encrypted-" + segments.MessageID(i)
 		fp.SetBehavior(id, fakepool.SegmentBehavior{Bytes: chunk})
 		segs = append(segs, &metapb.SegmentData{
 			Id:          id,
