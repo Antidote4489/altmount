@@ -597,8 +597,8 @@ func (r *QueueRepository) UpdateQueueItemStatus(ctx context.Context, id int64, s
 		query = `UPDATE import_queue SET status = ?, started_at = ?, updated_at = ? WHERE id = ?`
 		args = []any{status, now, now, id}
 	case QueueStatusCompleted:
-		query = `UPDATE import_queue SET status = ?, completed_at = ?, updated_at = ?, error_message = NULL WHERE id = ?`
-		args = []any{status, now, now, id}
+		query = `UPDATE import_queue SET status = ?, completed_at = ?, updated_at = ?, error_message = ? WHERE id = ?`
+		args = []any{status, now, now, errorMessage, id}
 		// Track successful import
 		_ = r.IncrementDailyStat(ctx, "completed")
 	case QueueStatusFailed:

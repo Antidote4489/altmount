@@ -30,13 +30,17 @@ func rar4Block(out *bytes.Buffer, kind byte, flags uint16, body []byte) {
 
 // rar4File appends an uncompressed member, or one volume's share of it.
 func rar4File(out *bytes.Buffer, name string, data []byte, totalSize int, flags uint16) {
+	rar4Member(out, name, data, totalSize, flags, 0x30)
+}
+
+func rar4Member(out *bytes.Buffer, name string, data []byte, totalSize int, flags uint16, method byte) {
 	var b []byte
 	b = binary.LittleEndian.AppendUint32(b, uint32(len(data)))
 	b = binary.LittleEndian.AppendUint32(b, uint32(totalSize))
 	b = append(b, 3)
 	b = binary.LittleEndian.AppendUint32(b, crc32.ChecksumIEEE(data))
 	b = binary.LittleEndian.AppendUint32(b, 0)
-	b = append(b, 20, 0x30)
+	b = append(b, 20, method)
 	b = binary.LittleEndian.AppendUint16(b, uint16(len(name)))
 	b = binary.LittleEndian.AppendUint32(b, 0)
 	b = append(b, name...)

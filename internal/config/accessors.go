@@ -4,6 +4,7 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -510,4 +511,27 @@ func (c *Config) GetRepairExponentialBackoff() bool {
 		return true
 	}
 	return *c.Health.Repair.ExponentialBackoff
+}
+
+// IsArrCategory reports whether downloads of a category may belong to an ARR. The
+// default categories always count, as an ARR need not be set up here.
+func (c *Config) IsArrCategory(category string) bool {
+	names := []string{"tv", "movies", "music", "books", "sports"}
+	for _, cat := range c.SABnzbd.Categories {
+		if cat.Type != "" {
+			names = append(names, cat.Name)
+		}
+	}
+	for _, instances := range [][]ArrsInstanceConfig{
+		c.Arrs.SonarrInstances, c.Arrs.RadarrInstances, c.Arrs.LidarrInstances,
+		c.Arrs.ReadarrInstances, c.Arrs.WhisparrInstances, c.Arrs.SportarrInstances,
+	} {
+		for _, instance := range instances {
+			names = append(names, instance.Category)
+		}
+	}
+	category = strings.Trim(category, "/")
+	return slices.ContainsFunc(names, func(name string) bool {
+		return name != "" && strings.EqualFold(strings.Trim(name, "/"), category)
+	})
 }

@@ -344,7 +344,8 @@ export function ImportConfigSection({
 								/>
 								<p className="label min-w-0 max-w-full whitespace-normal break-words text-[11px] text-base-content/50">
 									The same limit for videos. Playback only starts once the whole video is downloaded
-									and unpacked. Default: 400, at most 4095. 0 imports none.
+									and unpacked. Default: 400, at most 4095. 0 imports none. Larger videos are left
+									out and the rest of the archive is imported, but downloads from ARRs fail.
 								</p>
 							</fieldset>
 

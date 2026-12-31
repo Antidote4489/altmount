@@ -246,6 +246,9 @@ func (rh *rarProcessor) listMembers(ctx context.Context, fsys fs.FS, set *partia
 	if err != nil {
 		return nil, nil, err
 	}
+	if left := archive.LeftOutFrom(ctx); left != nil && set == nil {
+		files = leaveOutCompressed(left, files, compressions, headerErrs)
+	}
 	if err := rh.checkForCompressedFiles(files, compressions); err != nil {
 		for _, af := range files {
 			if e := headerErrs[keyOf(af)]; e != nil && !stderrors.Is(e, compressed.ErrUnsupported) {
@@ -256,4 +259,29 @@ func (rh *rarProcessor) listMembers(ctx context.Context, fsys fs.FS, set *partia
 		return nil, nil, err
 	}
 	return files, compressions, nil
+}
+
+// leaveOutCompressed drops the files that cannot be unpacked on open. If only
+// sidecars would remain it returns all files, which fails the archive.
+func leaveOutCompressed(left *archive.LeftOut, files []rardecode.ArchiveFileInfo, compressions map[memberKey]*metapb.Compression, headerErrs map[memberKey]error) []rardecode.ArchiveFileInfo {
+	var kept []rardecode.ArchiveFileInfo
+	var dropped []string
+	usable := false
+	for _, af := range files {
+		// Any other header error may be gone on the next try.
+		err := headerErrs[keyOf(af)]
+		if af.Compressed && compressions[keyOf(af)] == nil && (err == nil || stderrors.Is(err, compressed.ErrUnsupported)) {
+			if !archive.IsSidecar(af.Name) {
+				dropped = append(dropped, af.Name)
+			}
+			continue
+		}
+		kept = append(kept, af)
+		usable = usable || !archive.IsSidecar(af.Name)
+	}
+	left.Add(dropped...)
+	if !usable {
+		return files
+	}
+	return kept
 }

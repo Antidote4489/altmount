@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"archive/zip"
 	"bytes"
 	"fmt"
 	"slices"
@@ -15,6 +16,7 @@ import (
 )
 
 // rar4Volumes stores members in volumes holding at most volSize data bytes each.
+// One with a zip method is only marked as compressed.
 func rar4Volumes(nameOf func(int) string, volSize int, members ...zipEntry) []zipEntry {
 	type part struct {
 		zipEntry
@@ -29,7 +31,7 @@ func rar4Volumes(nameOf func(int) string, volSize int, members ...zipEntry) []zi
 				vols, room = append(vols, nil), volSize
 			}
 			n := min(room, len(m.data)-off)
-			p := part{zipEntry{name: m.name, data: m.data[off : off+n]}, len(m.data), 0}
+			p := part{zipEntry{name: m.name, data: m.data[off : off+n], method: m.method}, len(m.data), 0}
 			if off > 0 {
 				p.flags |= 0x01
 			}
@@ -55,7 +57,11 @@ func rar4Volumes(nameOf func(int) string, volSize int, members ...zipEntry) []zi
 		}
 		rar4Block(v, 0x73, mainFlags, make([]byte, 6))
 		for _, p := range parts {
-			rar4File(v, p.name, p.data, p.total, p.flags)
+			method := byte(0x30)
+			if p.method != zip.Store {
+				method = 0x33
+			}
+			rar4Member(v, p.name, p.data, p.total, p.flags, method)
 		}
 		rar4Block(v, 0x7b, endFlags, nil)
 		out = append(out, zipEntry{name: nameOf(i), data: v.Bytes()})

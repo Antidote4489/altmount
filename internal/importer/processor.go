@@ -60,6 +60,7 @@ type Processor struct {
 	patchIndex        validation.PatchIndex              // optional; locally repaired articles count as available
 	peerFastPath      atomic.Pointer[peerFastPathHolder] // optional; nil unless the peer network is on
 	pwRecorder        atomic.Pointer[nzbPasswordHolder]  // optional; nil unless the peer network is on
+	importNotes       sync.Map                           // queue id -> string, see takeImportNote
 	peerItems         sync.Map                           // queue id -> peerItemInfo
 	peerSkipOnce      sync.Map                           // queue id -> {}: skip the peer fast path once
 	peerSkipStore     atomic.Pointer[PeerSkipStore]      // the persisted form of that mark
@@ -1163,6 +1164,30 @@ func longestSampledRun(segments []*metapb.SegmentData, missingIDs []string) int 
 	return acc.LongestRun()
 }
 
+// isArrDownload reports whether a download may come from Sonarr, Radarr and the
+// like. For those an import without its video must fail, so that they look for
+// another release. Stremio falls back to the next release in the same way.
+func isArrDownload(cfg *config.Config, category, downloadID *string) bool {
+	if category != nil && *category == "stremio" {
+		return true
+	}
+	if downloadID == nil {
+		return false // added by hand, or found in a folder
+	}
+	return category == nil || *category == "" || strings.HasPrefix(*downloadID, "stremio:") || cfg.IsArrCategory(*category)
+}
+
+// takeImportNote returns what the user should know about a successful import.
+func (proc *Processor) takeImportNote(queueID int) *string {
+	if proc == nil {
+		return nil
+	}
+	if note, ok := proc.importNotes.LoadAndDelete(queueID); ok {
+		return new(note.(string))
+	}
+	return nil
+}
+
 // ProcessNzbFile processes an NZB or STRM file maintaining the folder structure relative to relative path.
 // Returns (resultPath, writtenMetadataPaths, error). writtenMetadataPaths contains all virtual paths of
 // metadata files written to disk; it is populated even on partial failure so callers can clean up.
@@ -1182,6 +1207,20 @@ func (proc *Processor) ProcessNzbFile(ctx context.Context, filePath, relativePat
 	cfg := proc.configGetter()
 	attempt := func(ctx context.Context) (string, []string, error) {
 		return proc.processNzbFile(ctx, cfg, filePath, relativePath, queueID, allowedExtensionsOverride, virtualDirOverride, extractedFiles, category, metadata, downloadID)
+	}
+	if !isArrDownload(cfg, category, downloadID) {
+		left := &archive.LeftOut{}
+		ctx = archive.WithLeftOut(ctx, left)
+		normal := attempt
+		attempt = func(ctx context.Context) (string, []string, error) {
+			result, written, err := normal(ctx)
+			proc.importNotes.Delete(queueID)
+			if note := left.Note(); err == nil && note != "" {
+				proc.log.WarnContext(ctx, note, "queue_id", queueID)
+				proc.importNotes.Store(queueID, note)
+			}
+			return result, written, err
+		}
 	}
 	isStremio := (category != nil && *category == "stremio") || (downloadID != nil && strings.HasPrefix(*downloadID, "stremio:"))
 	if !cfg.GetImportAllowPartialArchives() || isStremio {

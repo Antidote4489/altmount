@@ -958,6 +958,20 @@ export function QueuePage() {
 																					<AlertCircle className="h-3 w-3 text-error" />
 																				</div>
 																			</div>
+																		) : item.status === QueueStatus.COMPLETED &&
+																			item.error_message ? (
+																			<div
+																				className="tooltip tooltip-top"
+																				data-tip={item.error_message}
+																			>
+																				<div className="flex items-center gap-1">
+																					<StatusBadge status={item.status} />
+																					<AlertCircle
+																						className="h-3 w-3 text-warning"
+																						aria-label={item.error_message}
+																					/>
+																				</div>
+																			</div>
 																		) : item.status === QueueStatus.PROCESSING &&
 																			item.percentage != null ? (
 																			<div className="flex w-24 flex-col gap-1">

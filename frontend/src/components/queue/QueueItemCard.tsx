@@ -208,6 +208,12 @@ export const QueueItemCard = memo(function QueueItemCard({
 							</span>
 						</div>
 					)}
+					{item.status === QueueStatus.COMPLETED && item.error_message && (
+						<div className="alert alert-warning px-3 py-2">
+							<AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+							<span className="min-w-0 break-words text-xs">{item.error_message}</span>
+						</div>
+					)}
 				</div>
 
 				{/* Expandable Secondary Info */}

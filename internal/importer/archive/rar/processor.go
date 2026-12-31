@@ -222,6 +222,7 @@ func (rh *rarProcessor) AnalyzeRarContentFromNzb(ctx context.Context, rarFiles [
 		return nil, errors.NewNonRetryableError("no valid files found in RAR archive", nil)
 	}
 
+	listed := aggregatedFiles // with the files that are left out
 	aggregatedFiles, compressions, err := rh.listMembers(ctx, volumes, set, aggregatedFiles, maxConcurrentVolumes)
 	if err != nil {
 		return nil, err
@@ -237,7 +238,7 @@ func (rh *rarProcessor) AnalyzeRarContentFromNzb(ctx context.Context, rarFiles [
 	// the supplied volumes and fail loudly here instead.
 	// A partial import judges each file instead.
 	if set == nil {
-		if err := checkVolumeCoverage(ctx, rh.log, aggregatedFiles, normalizedFiles, mainRarFile); err != nil {
+		if err := checkVolumeCoverage(ctx, rh.log, listed, normalizedFiles, mainRarFile); err != nil {
 			return nil, err
 		}
 	}

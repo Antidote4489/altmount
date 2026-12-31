@@ -465,7 +465,7 @@ func ToSABnzbdHistorySlot(item *database.ImportQueueItem, index int, finalPath s
 	}
 
 	failMessage := ""
-	if item.ErrorMessage != nil {
+	if item.Status == database.QueueStatusFailed && item.ErrorMessage != nil {
 		failMessage = *item.ErrorMessage
 	}
 

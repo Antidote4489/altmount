@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +43,8 @@ func IsZipName(name string) bool {
 // that are zips themselves are listed recursively (up to MaxNestingDepth); one
 // that fails to parse is returned as a plain entry. skipped counts members
 // that are encrypted, or compressed and not fit for unpacking on open; if one of
-// those is media or an archive, the zip as a whole is rejected.
+// those is media or an archive, the zip as a whole is rejected, unless ctx allows to
+// leave it out (see LeftOut) and something else than sidecars remains.
 func ListZipEntries(ctx context.Context, ra io.ReaderAt, size int64, limits config.UnpackLimits) (entries []ZipEntry, skipped int, err error) {
 	return listZipEntries(ctx, ra, size, limits, 0, "", 0)
 }
@@ -53,6 +55,8 @@ func listZipEntries(ctx context.Context, ra io.ReaderAt, size int64, limits conf
 		return nil, 0, err
 	}
 	var out []ZipEntry
+	var unsupported error
+	left := LeftOutFrom(ctx)
 	skipped := 0
 	for _, f := range zr.File {
 		if err := ctx.Err(); err != nil {
@@ -69,7 +73,11 @@ func listZipEntries(ctx context.Context, ra io.ReaderAt, size int64, limits conf
 		if f.Flags&0x1 != 0 || (comp == nil && (f.Method != zip.Store || packed != size)) {
 			// Leaving out the payload would import a zip as just its cover image.
 			if IsStreamableOrMediaFile(f.Name) || IsZipName(f.Name) {
-				return nil, skipped, fmt.Errorf("zip entry %q is encrypted, or compressed and cannot be unpacked", f.Name)
+				unsupported = fmt.Errorf("zip entry %q is encrypted, or compressed and cannot be unpacked", f.Name)
+				if left == nil {
+					return nil, skipped, unsupported
+				}
+				left.Add(f.Name)
 			}
 			skipped++
 			continue
@@ -95,6 +103,9 @@ func listZipEntries(ctx context.Context, ra io.ReaderAt, size int64, limits conf
 			}
 		}
 		out = append(out, e)
+	}
+	if unsupported != nil && !slices.ContainsFunc(out, func(e ZipEntry) bool { return !IsSidecar(e.Name) }) {
+		return nil, skipped, unsupported
 	}
 	return out, skipped, nil
 }
